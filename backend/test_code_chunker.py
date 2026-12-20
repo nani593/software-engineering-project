@@ -177,3 +177,69 @@ def test_same_named_classes_do_not_inherit_each_others_children():
         if chunk["type"] == "class" and chunk["start_line"] == 10
     )
     assert same_named_class["content"] == "class Client:\n    pass"
+
+
+
+class _CharacterTokenizer:
+    def __call__(self, text, add_special_tokens=True, truncation=False):
+        return {"input_ids": list(range((len(text) + 9) // 10))}
+
+
+def test_oversized_function_is_split_at_statement_boundaries():
+    from backend.ingestion.code_chunker import _token_count
+
+    content = (
+        "def calculate(argument_number):\n"
+        "    first_result = calculate_value(argument_number)\n"
+        "    second_result = calculate_value(argument_number)\n"
+        "    third_result = calculate_value(argument_number)\n"
+        "    fourth_result = calculate_value(argument_number)\n"
+        "    return first_result + second_result + third_result + fourth_result"
+    )
+    unit = _unit("function", "calculate", 10, 15, content)
+
+    chunks = create_code_chunks(
+        [unit],
+        tokenizer=_CharacterTokenizer(),
+        max_sequence_length=24,
+    )
+
+    assert len(chunks) > 1
+    assert len({chunk["chunk_id"] for chunk in chunks}) == len(chunks)
+    assert all(
+        _token_count(chunk, _CharacterTokenizer()) <= 24
+        for chunk in chunks
+    )
+    assert all(chunk["content"].startswith("def calculate(argument_number):")
+               for chunk in chunks)
+    assert all(chunk["start_line"] == 10 for chunk in chunks)
+    assert chunks[-1]["end_line"] == 15
+
+
+def test_tokenizer_aware_chunking_preserves_small_chunks():
+    unit = _unit(
+        "function",
+        "small",
+        3,
+        4,
+        "def small():\n    return 1",
+    )
+
+    chunks = create_code_chunks(
+        [unit],
+        tokenizer=_CharacterTokenizer(),
+        max_sequence_length=100,
+    )
+
+    assert len(chunks) == 1
+    assert chunks[0]["content"] == unit["content"]
+    assert chunks[0]["chunk_id"] == "client.py:3-4"
+
+
+def test_tokenizer_and_limit_must_be_provided_together():
+    import pytest
+
+    unit = _unit("function", "small", 1, 2, "def small():\n    return 1")
+
+    with pytest.raises(ValueError, match="provided together"):
+        create_code_chunks([unit], tokenizer=_CharacterTokenizer())
