@@ -63,9 +63,9 @@ def search_code_chunks_by_keyword(
 ) -> list[tuple[CodeChunk, float]]:
     """Search code identifiers, metadata, paths, and source using PostgreSQL FTS.
 
-    The PostgreSQL simple configuration avoids stemming code tokens.
-    PostgreSQL's parser splits common identifier separators such as underscores,
-    allowing both complete identifiers and their constituent terms to match.
+    The PostgreSQL simple configuration avoids stemming. Underscores are
+    normalized to spaces in indexed text and queries, allowing identifier searches
+    by complete names or constituent words.
     """
     _validate_top_k(top_k)
     if not isinstance(query, str):
@@ -73,7 +73,7 @@ def search_code_chunks_by_keyword(
     if not query.strip():
         raise ValueError("query must not be empty.")
 
-    tsquery = func.websearch_to_tsquery("simple", query)
+    tsquery = func.websearch_to_tsquery("simple", func.replace(query, "_", " "))
     rank = func.ts_rank_cd(CodeChunk.search_vector, tsquery).label("rank")
     statement = select(CodeChunk, rank).where(CodeChunk.search_vector.op("@@")(tsquery))
     statement = _repository_filter(statement, repository_url)

@@ -11,7 +11,7 @@ depends_on = None
 
 SEARCH_VECTOR_EXPRESSION = (
     "to_tsvector('simple'::regconfig, "
-    "concat_ws(' ', file_path, name, parent_name, chunk_type, content))"
+    "concat_ws(' ', replace(file_path, '_', ' '), replace(name, '_', ' '), replace(parent_name, '_', ' '), replace(chunk_type, '_', ' '), replace(content, '_', ' ')))"
 )
 
 
@@ -22,7 +22,7 @@ def upgrade() -> None:
             "search_vector",
             postgresql.TSVECTOR(),
             sa.Computed(SEARCH_VECTOR_EXPRESSION, persisted=True),
-            nullable=True,
+            nullable=False,
         ),
     )
     op.create_index(

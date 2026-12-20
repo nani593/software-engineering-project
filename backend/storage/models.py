@@ -21,7 +21,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 EMBEDDING_DIMENSION = 384
 CODE_SEARCH_VECTOR_EXPRESSION = (
     "to_tsvector('simple'::regconfig, "
-    "concat_ws(' ', file_path, name, parent_name, chunk_type, content))"
+    "concat_ws(' ', replace(file_path, '_', ' '), replace(name, '_', ' '), replace(parent_name, '_', ' '), replace(chunk_type, '_', ' '), replace(content, '_', ' ')))"
 )
 
 
@@ -66,7 +66,7 @@ class CodeChunk(Base):
     search_vector: Mapped[Any] = mapped_column(
         TSVECTOR,
         Computed(CODE_SEARCH_VECTOR_EXPRESSION, persisted=True),
-        nullable=True,
+        nullable=False,
     )
     embedding: Mapped[list[float]] = mapped_column(
         Vector(EMBEDDING_DIMENSION), nullable=False
