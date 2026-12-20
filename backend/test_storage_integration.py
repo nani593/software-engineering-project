@@ -520,7 +520,13 @@ def test_keyword_retrieval_repository_filter_and_top_k(test_session):
             test_session,
             url,
             f"Keyword {chunk_id}",
-            [\n                _chunk(\n                    chunk_id,\n                    "def shared_search_term(): pass",\n                    name="shared_search_term",\n                )\n            ],
+            [
+                _chunk(
+                    chunk_id,
+                    "def shared_search_term(): pass",
+                    name="shared_search_term",
+                )
+            ],
             [vector],
         )
     test_session.commit()
