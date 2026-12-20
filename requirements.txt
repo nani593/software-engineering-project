@@ -8,3 +8,9 @@ httpx
 pytest
 pytest-asyncio
 ruff
+langchain-groq
+langchain-core
+
+GitPython
+tree-sitter
+tree-sitter-python

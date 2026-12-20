@@ -26,3 +26,7 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+
+# Postman local workspace settings
+.postman/
+*
