@@ -1,7 +1,7 @@
 """Add generated full-text search vectors and a GIN index."""
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0002_hybrid_search"
