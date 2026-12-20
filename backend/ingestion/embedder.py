@@ -1,3 +1,5 @@
+from typing import Optional
+
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
@@ -8,8 +10,12 @@ BGE_QUERY_INSTRUCTION = (
 
 
 class CodeEmbedder:
-    def __init__(self, model_name: str = DEFAULT_MODEL_NAME) -> None:
-        self.model = SentenceTransformer(model_name)
+    def __init__(
+        self,
+        model_name: str = DEFAULT_MODEL_NAME,
+        model: Optional[SentenceTransformer] = None,
+    ) -> None:
+        self.model = model if model is not None else SentenceTransformer(model_name)
         self.embedding_dimension = self.model.get_sentence_embedding_dimension()
         self.max_sequence_length = self.model.max_seq_length
 
