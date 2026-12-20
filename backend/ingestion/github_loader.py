@@ -5,7 +5,6 @@ from pathlib import Path
 from git import Repo
 from git.exc import GitCommandError
 
-
 REPOSITORY_DIR = Path("data/repositories")
 
 
