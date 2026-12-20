@@ -292,6 +292,7 @@ def test_real_bge_tokenizer_accepts_input_at_sequence_limit(
         text = embedder_module.BGE_QUERY_INSTRUCTION + "Find URL construction"
 
     model.max_seq_length = _token_count(real_bge_tokenizer, text)
+    embedder.max_sequence_length = model.max_seq_length
     if operation == "documents":
         embeddings = embedder.embed_documents([chunk])
         assert embeddings.shape == (1, 384)
@@ -321,6 +322,7 @@ def test_real_bge_tokenizer_rejects_oversized_input_before_encoding(
         long_text = embedder_module.BGE_QUERY_INSTRUCTION + long_query
 
     model.max_seq_length = _token_count(real_bge_tokenizer, short_text)
+    embedder.max_sequence_length = model.max_seq_length
     assert _token_count(real_bge_tokenizer, long_text) > model.max_seq_length
 
     with pytest.raises(ValueError, match="exceeding the model maximum sequence"):
