@@ -20,9 +20,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 EMBEDDING_DIMENSION = 384
 CODE_SEARCH_VECTOR_EXPRESSION = (
-    "to_tsvector('simple'::regconfig, "
-    "concat_ws(' ', replace(file_path, '_', ' '), replace(name, '_', ' '), replace(parent_name, '_', ' '), replace(chunk_type, '_', ' '), replace(content, '_', ' ')))"
-)
+    "to_tsvector('simple'::regconfig, coalesce(replace(file_path, '_', ' '), '') || ' ' || coalesce(replace(name, '_', ' '), '') || ' ' || coalesce(replace(parent_name, '_', ' '), '') || ' ' || coalesce(replace(chunk_type, '_', ' '), '') || ' ' || replace(content, '_', ' '))")
 
 
 class Base(DeclarativeBase):

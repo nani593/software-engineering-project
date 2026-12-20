@@ -106,11 +106,9 @@ The storage API accepts already-created chunks and embeddings. It deliberately
 does not load repositories, parse files, chunk source, or call the embedding
 model; those remain separate pipeline stages.
 
-## Scope
+## Retrieval scope
 
-This milestone implements vector persistence and cosine-similarity retrieval.
-Hybrid retrieval (PostgreSQL full-text search/BM25, fusion such as RRF, and
-reranking) is a later milestone.
+The retrieval layer supports vector cosine similarity, PostgreSQL full-text keyword retrieval, and hybrid candidate fusion with reciprocal-rank fusion (RRF). PostgreSQL `ts_rank_cd` is a native full-text ranking function, not BM25. Learned reranking and retrieval-quality benchmarking remain future work.
 
 The repository loader clones public GitHub HTTPS repositories into
 `data/repositories/`. Do not commit credentials, cloned repositories, or
