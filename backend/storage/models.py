@@ -1,10 +1,12 @@
-"""Relational models for repositories and embedded source-code chunks."""
+"""Relational models for repositories and searchable code chunks."""
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    Computed,
     DateTime,
     ForeignKey,
     Integer,
@@ -13,9 +15,14 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 EMBEDDING_DIMENSION = 384
+CODE_SEARCH_VECTOR_EXPRESSION = (
+    "to_tsvector('simple'::regconfig, "
+    "concat_ws(' ', file_path, name, parent_name, chunk_type, content))"
+)
 
 
 class Base(DeclarativeBase):
@@ -56,6 +63,11 @@ class CodeChunk(Base):
     start_line: Mapped[int] = mapped_column(Integer, nullable=False)
     end_line: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    search_vector: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(CODE_SEARCH_VECTOR_EXPRESSION, persisted=True),
+        nullable=True,
+    )
     embedding: Mapped[list[float]] = mapped_column(
         Vector(EMBEDDING_DIMENSION), nullable=False
     )
