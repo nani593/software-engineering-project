@@ -10,7 +10,7 @@ import uuid
 import numpy as np
 import pytest
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, delete, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -410,7 +410,7 @@ def test_foreign_key_cascade(test_session):
     test_session.commit()
     repository_id = repository.id
 
-    test_session.delete(repository)
+    test_session.execute(delete(Repository).where(Repository.id == repository_id))
     test_session.commit()
 
     assert test_session.get(Repository, repository_id) is None

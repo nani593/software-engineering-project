@@ -55,7 +55,15 @@ a database whose name contains `test`.
 
    PowerShell:
    ```powershell
-   $env:DATABASE_URL = $env:TEST_DATABASE_URL
+   $testDatabaseUrl = .\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; print(dotenv_values('.env').get('TEST_DATABASE_URL', ''))"
+   if ([string]::IsNullOrWhiteSpace($testDatabaseUrl)) {
+       throw "TEST_DATABASE_URL must be set in .env"
+   }
+   $testDatabaseName = .\.venv\Scripts\python.exe -c "from sqlalchemy.engine import make_url; import sys; print((make_url(sys.argv[1]).database or '').lower())" "$testDatabaseUrl"
+   if (-not $testDatabaseName.Contains("test")) {
+       throw "TEST_DATABASE_URL must target a dedicated test database"
+   }
+   $env:DATABASE_URL = $testDatabaseUrl
    alembic upgrade head
    ```
 
@@ -73,14 +81,15 @@ integration tests are skipped only when `--run-integration` is omitted.
 
 For manual persistence verification:
 
-1. Start with the test database migrated and run an integration test that
-   commits repository data.
-2. Run `docker compose restart postgres`.
-3. Wait for the PostgreSQL health check to pass.
-4. Run `pytest backend/test_storage_integration.py --run-integration -v`
-   again or reconnect with a fresh SQLAlchemy session.
-5. Do not run `docker compose down -v`; the `postgres_data` volume preserves
-   database state.
+1. Use a uniquely identified test repository URL and commit it to
+   `TEST_DATABASE_URL` in a SQLAlchemy session.
+2. Run `docker compose restart postgres`, wait until PostgreSQL is healthy,
+   and open a fresh session against `TEST_DATABASE_URL`.
+3. Verify the repository and its chunks are still present and run cosine
+   retrieval successfully.
+4. Delete only the uniquely identified test repository after verification.
+   Do not run `docker compose down -v`, because that deletes the persistent
+   database volume.
 
 ### Storage and retrieval API
 
