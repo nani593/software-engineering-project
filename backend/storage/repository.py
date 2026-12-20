@@ -1,11 +1,12 @@
 """Persistence operations for a repository's complete indexed snapshot."""
+
 from collections.abc import Sequence
 
 import numpy as np
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from backend.storage.models import CodeChunk, EMBEDDING_DIMENSION, Repository
+from backend.storage.models import EMBEDDING_DIMENSION, CodeChunk, Repository
 
 
 def _validated_embeddings(embeddings: Sequence[Sequence[float]]) -> np.ndarray:
@@ -53,17 +54,19 @@ def store_repository_chunks(
             raise ValueError(f"Chunk {index} has empty source content or file path.")
         if chunk["start_line"] < 1 or chunk["end_line"] < chunk["start_line"]:
             raise ValueError(f"Chunk {index} has invalid source line bounds.")
-        prepared.append({
-            "chunk_id": str(chunk["chunk_id"]),
-            "file_path": str(chunk["file_path"]),
-            "name": chunk.get("name"),
-            "chunk_type": str(chunk["type"]),
-            "parent_name": chunk.get("parent_name"),
-            "start_line": int(chunk["start_line"]),
-            "end_line": int(chunk["end_line"]),
-            "content": str(chunk["content"]),
-            "embedding": vectors[index].tolist(),
-        })
+        prepared.append(
+            {
+                "chunk_id": str(chunk["chunk_id"]),
+                "file_path": str(chunk["file_path"]),
+                "name": chunk.get("name"),
+                "chunk_type": str(chunk["type"]),
+                "parent_name": chunk.get("parent_name"),
+                "start_line": int(chunk["start_line"]),
+                "end_line": int(chunk["end_line"]),
+                "content": str(chunk["content"]),
+                "embedding": vectors[index].tolist(),
+            }
+        )
 
     repository = session.scalar(
         select(Repository).where(Repository.url == repository_url)
@@ -78,9 +81,8 @@ def store_repository_chunks(
             delete(CodeChunk).where(CodeChunk.repository_id == repository.id)
         )
 
-    session.add_all([
-        CodeChunk(repository_id=repository.id, **record)
-        for record in prepared
-    ])
+    session.add_all(
+        [CodeChunk(repository_id=repository.id, **record) for record in prepared]
+    )
     session.flush()
     return repository

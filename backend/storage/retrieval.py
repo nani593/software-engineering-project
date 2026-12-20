@@ -1,9 +1,10 @@
 """Cosine-similarity retrieval over stored code chunks."""
+
 import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.storage.models import CodeChunk, EMBEDDING_DIMENSION, Repository
+from backend.storage.models import EMBEDDING_DIMENSION, CodeChunk, Repository
 
 
 def search_code_chunks(
@@ -18,9 +19,7 @@ def search_code_chunks(
 
     vector = np.asarray(query_embedding, dtype=np.float32)
     if vector.shape != (EMBEDDING_DIMENSION,):
-        raise ValueError(
-            f"Query embedding must have {EMBEDDING_DIMENSION} dimensions."
-        )
+        raise ValueError(f"Query embedding must have {EMBEDDING_DIMENSION} dimensions.")
     if not np.isfinite(vector).all():
         raise ValueError("Query embedding must contain only finite values.")
     norm = float(np.linalg.norm(vector))
