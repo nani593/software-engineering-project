@@ -1,4 +1,5 @@
 import ast
+from typing import Optional
 
 
 def _get_class_header(content: str) -> str:
@@ -217,7 +218,7 @@ def _split_oversized_function(
 def create_code_chunks(
     code_units: list[dict],
     tokenizer=None,
-    max_sequence_length: int | None = None,
+    max_sequence_length: Optional[int] = None,
 ) -> list[dict]:
     """Create retrieval chunks and optionally split oversized functions.
 
