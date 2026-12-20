@@ -37,6 +37,51 @@ Set `DATABASE_URL` to a PostgreSQL SQLAlchemy URL using the psycopg 3 driver,
 for example:
 `postgresql+psycopg://postgres:your-password@localhost:5432/code_assistant`.
 
+### PostgreSQL Integration Testing
+
+Docker is required for the PostgreSQL integration tests. The integration module
+uses a separate database and refuses to run unless `TEST_DATABASE_URL` targets
+a database whose name contains `test`.
+
+1. Start PostgreSQL:
+   `docker compose up -d postgres`
+2. Create the dedicated test database:
+   `docker compose exec postgres psql -U postgres -d postgres -c "CREATE DATABASE code_assistant_test;"`
+3. Enable pgvector in the test database:
+   `docker compose exec postgres psql -U postgres -d code_assistant_test -c "CREATE EXTENSION IF NOT EXISTS vector;"`
+4. Copy `.env.example` to `.env` and set matching PostgreSQL passwords in
+   `DATABASE_URL` and `TEST_DATABASE_URL`.
+5. Migrate the test database explicitly:
+
+   PowerShell:
+   ```powershell
+   $env:DATABASE_URL = $env:TEST_DATABASE_URL
+   alembic upgrade head
+   ```
+
+   Bash:
+   ```bash
+   DATABASE_URL="$TEST_DATABASE_URL" alembic upgrade head
+   ```
+
+6. Run integration tests:
+   `pytest backend/test_storage_integration.py --run-integration -v`
+
+Run unit tests separately with `pytest backend/test_storage.py -v`.
+Run the full suite with `pytest -v` after configuring integration tests;
+integration tests are skipped only when `--run-integration` is omitted.
+
+For manual persistence verification:
+
+1. Start with the test database migrated and run an integration test that
+   commits repository data.
+2. Run `docker compose restart postgres`.
+3. Wait for the PostgreSQL health check to pass.
+4. Run `pytest backend/test_storage_integration.py --run-integration -v`
+   again or reconnect with a fresh SQLAlchemy session.
+5. Do not run `docker compose down -v`; the `postgres_data` volume preserves
+   database state.
+
 ### Storage and retrieval API
 
 - `backend.storage.database.create_database_engine()` creates an engine from
