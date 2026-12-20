@@ -150,35 +150,30 @@ def test_nested_class_is_removed_from_outer_class_context():
     assert "def read" not in inner_chunk["content"]
 
 
-def main():
-    """Manual smoke test against the locally cloned sample repository."""
-    from collections import Counter
+def test_same_named_classes_do_not_inherit_each_others_children():
+    code_units = [
+        _unit(
+            "class",
+            "Client",
+            1,
+            3,
+            "class Client:\n    timeout = 10\n    def get(self): pass",
+        ),
+        _unit(
+            "method",
+            "get",
+            3,
+            3,
+            "def get(self): pass",
+            parent_name="Client",
+        ),
+        _unit("class", "Client", 10, 11, "class Client:\n    pass"),
+    ]
 
-    from backend.ingestion.code_parser import parse_python_files
-
-    repository_path = "data/repositories/psf_requests"
-    code_units = parse_python_files(repository_path)
     chunks = create_code_chunks(code_units)
 
-    print(f"\nTotal code units: {len(code_units)}")
-    print(f"Total code chunks: {len(chunks)}")
-    print("\nChunk breakdown:")
-    for chunk_type, count in Counter(
-        chunk["type"] for chunk in chunks
-    ).items():
-        print(f"{chunk_type}: {count}")
-
-    print("\nSample chunks:")
-    for chunk in chunks[:5]:
-        print("\n" + "=" * 60)
-        print(f"Type: {chunk['type']}")
-        print(f"Name: {chunk['name']}")
-        print(f"Parent: {chunk['parent_name']}")
-        print(f"File: {chunk['file_path']}")
-        print(f"Lines: {chunk['start_line']} - {chunk['end_line']}")
-        print(f"Chunk ID: {chunk['chunk_id']}")
-        print(f"Code:\n{chunk['content'][:500]}")
-
-
-if __name__ == "__main__":
-    main()
+    same_named_class = next(
+        chunk for chunk in chunks
+        if chunk["type"] == "class" and chunk["start_line"] == 10
+    )
+    assert same_named_class["content"] == "class Client:\n    pass"

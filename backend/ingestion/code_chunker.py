@@ -43,8 +43,11 @@ def _get_class_context(unit: dict, code_units: list[dict]) -> str | None:
 
     has_child_units = any(
         child["file_path"] == unit["file_path"]
+        and child.get("parent_type") == "class"
         and child["parent_name"] == unit["name"]
         and child["type"] in {"method", "class"}
+        and unit["start_line"] < child["start_line"] <= child["end_line"]
+        and child["end_line"] <= unit["end_line"]
         for child in code_units
     )
     if not has_child_units:
