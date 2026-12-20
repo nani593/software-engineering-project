@@ -14,3 +14,4 @@ langchain-core
 GitPython
 tree-sitter
 tree-sitter-python
+sentence-transformers
