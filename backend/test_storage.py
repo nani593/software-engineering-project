@@ -1,8 +1,16 @@
+import uuid
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from backend.storage.repository import _validated_embeddings
-from backend.storage.retrieval import search_code_chunks
+from backend.storage.retrieval import (
+    reciprocal_rank_fusion,
+    search_code_chunks,
+    search_code_chunks_by_keyword,
+    search_hybrid_code_chunks,
+)
 
 
 def test_embedding_validation_accepts_normalized_384_vectors():
@@ -40,3 +48,51 @@ def test_retrieval_rejects_invalid_top_k(top_k):
 def test_retrieval_rejects_wrong_query_dimension():
     with pytest.raises(ValueError, match="384 dimensions"):
         search_code_chunks(None, np.ones(383, dtype=np.float32))
+
+
+@pytest.mark.parametrize("query", ["", "   ", "\n\t"])
+def test_keyword_retrieval_rejects_empty_query(query):
+    with pytest.raises(ValueError, match="query"):
+        search_code_chunks_by_keyword(None, query)
+
+
+def test_keyword_retrieval_rejects_non_string_query():
+    with pytest.raises(TypeError, match="query"):
+        search_code_chunks_by_keyword(None, None)
+
+
+def test_rrf_combines_rankings_and_deduplicates_chunks():
+    first = SimpleNamespace(id=uuid.UUID(int=1), chunk_id="first")
+    second = SimpleNamespace(id=uuid.UUID(int=2), chunk_id="second")
+    third = SimpleNamespace(id=uuid.UUID(int=3), chunk_id="third")
+
+    fused = reciprocal_rank_fusion(
+        [
+            [(first, 0.9), (second, 0.8)],
+            [(second, 0.7), (third, 0.6)],
+        ],
+        top_k=3,
+        rrf_k=60,
+    )
+
+    assert [chunk.chunk_id for chunk, _ in fused] == ["second", "first", "third"]
+    assert fused[0][1] == pytest.approx(1 / 61 + 1 / 62)
+    assert fused[1][1] == pytest.approx(1 / 61)
+    assert len({chunk.id for chunk, _ in fused}) == 3
+
+
+def test_rrf_handles_empty_rankings():
+    assert reciprocal_rank_fusion([[], []]) == []
+
+
+@pytest.mark.parametrize("rrf_k", [0, -1, True, 1.5])
+def test_rrf_rejects_invalid_constant(rrf_k):
+    with pytest.raises(ValueError, match="rrf_k"):
+        reciprocal_rank_fusion([], rrf_k=rrf_k)
+
+
+def test_hybrid_retrieval_validates_arguments_before_database_access():
+    with pytest.raises(ValueError, match="candidate_k"):
+        search_hybrid_code_chunks(None, "query", np.eye(1, 384)[0], candidate_k=0)
+    with pytest.raises(ValueError, match="query"):
+        search_hybrid_code_chunks(None, "  ", np.eye(1, 384)[0])

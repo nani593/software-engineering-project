@@ -3,7 +3,7 @@
 A Python project for ingesting GitHub repositories and preparing code for
 retrieval-augmented question answering. The backend includes repository
 loading, file filtering, parsing, chunking, embeddings, PostgreSQL/pgvector
-storage and vector similarity retrieval, plus an optional Groq chat model.
+storage, vector and PostgreSQL full-text retrieval, reciprocal-rank fusion (RRF), plus an optional Groq chat model.
 
 ## Setup
 
@@ -106,12 +106,33 @@ The storage API accepts already-created chunks and embeddings. It deliberately
 does not load repositories, parse files, chunk source, or call the embedding
 model; those remain separate pipeline stages.
 
-## Scope
+## Retrieval scope
 
-This milestone implements vector persistence and cosine-similarity retrieval.
-Hybrid retrieval (PostgreSQL full-text search/BM25, fusion such as RRF, and
-reranking) is a later milestone.
+The retrieval layer supports vector cosine similarity, PostgreSQL full-text keyword retrieval, and hybrid candidate fusion with reciprocal-rank fusion (RRF). PostgreSQL `ts_rank_cd` is a native full-text ranking function, not BM25. Learned reranking and retrieval-quality benchmarking remain future work.
 
 The repository loader clones public GitHub HTTPS repositories into
 `data/repositories/`. Do not commit credentials, cloned repositories, or
 other generated data.
+
+
+### Quick hybrid-search local validation
+
+After pulling the hybrid retrieval branch, run these commands in PowerShell from the repository root (with `.venv` activated):
+
+```powershell
+docker compose up -d postgres
+$testDatabaseUrl = .\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; print(dotenv_values('.env').get('TEST_DATABASE_URL', ''))"
+if ([string]::IsNullOrWhiteSpace($testDatabaseUrl)) { throw "Set TEST_DATABASE_URL in .env first" }
+$testDatabaseName = .\.venv\Scripts\python.exe -c "from sqlalchemy.engine import make_url; import sys; print((make_url(sys.argv[1]).database or '').lower())" "$testDatabaseUrl"
+if (-not $testDatabaseName.Contains("test")) { throw "TEST_DATABASE_URL must use a dedicated test database" }
+$env:DATABASE_URL = $testDatabaseUrl
+alembic upgrade head
+Remove-Item Env:DATABASE_URL
+pytest backend/test_storage.py -q
+$env:DATABASE_URL = .\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; print(dotenv_values('.env').get('DATABASE_URL', ''))"
+$env:TEST_DATABASE_URL = $testDatabaseUrl
+pytest backend/test_storage_integration.py --run-integration -v
+ruff check .
+```
+
+The migration adds a stored generated search vector and its GIN index; it backfills existing chunks as part of the migration. Keep `TEST_DATABASE_URL` separate from `DATABASE_URL`. The integration fixtures clean only repository rows under the `postgresql-test://integration/` URL prefix.
