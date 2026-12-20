@@ -25,6 +25,10 @@ The vector store uses PostgreSQL with the pgvector extension and the
 3. Install Python dependencies: `pip install -r requirements.txt`.
 4. Apply the schema: `alembic upgrade head`.
 
+Alembic reads `DATABASE_URL` from `.env`; make sure `.env` has been copied
+from `.env.example` and its PostgreSQL password matches the one configured for
+the database.
+
 The Compose service uses the `pgvector/pgvector:pg16` image, persists data in
 the `postgres_data` named volume, and initializes the vector extension.
 Alembic also ensures the extension exists before creating the tables.
