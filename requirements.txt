@@ -1,4 +1,3 @@
-
 fastapi
 uvicorn[standard]
 streamlit
@@ -11,7 +10,13 @@ ruff
 langchain-groq
 langchain-core
 
+python-dotenv
 GitPython
 tree-sitter
 tree-sitter-python
 sentence-transformers
+numpy
+SQLAlchemy>=2.0,<3.0
+psycopg[binary]>=3.1,<4.0
+pgvector>=0.3,<1.0
+alembic>=1.13,<2.0

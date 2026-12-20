@@ -1,0 +1,453 @@
+"""PostgreSQL + pgvector integration tests.
+
+These tests require TEST_DATABASE_URL to point to a dedicated database whose
+name contains "test". Run them only with --run-integration.
+"""
+
+import os
+import uuid
+
+import numpy as np
+import pytest
+from dotenv import load_dotenv
+from sqlalchemy import create_engine, delete, inspect, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from backend.storage.models import CodeChunk, Repository
+from backend.storage.repository import store_repository_chunks
+from backend.storage.retrieval import search_code_chunks
+
+pytestmark = pytest.mark.integration
+
+load_dotenv()
+
+TEST_REPOSITORY_PREFIX = "postgresql-test://integration/"
+
+
+def _test_database_url() -> str:
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.fail(
+            "TEST_DATABASE_URL is required; configure a dedicated PostgreSQL "
+            "test database before running integration tests."
+        )
+
+    parsed = make_url(url)
+    database_name = (parsed.database or "").lower()
+    development_url = os.getenv("DATABASE_URL")
+    if "test" not in database_name:
+        pytest.fail(
+            "TEST_DATABASE_URL must target a database whose name contains 'test'."
+        )
+    if development_url and url == development_url:
+        pytest.fail("TEST_DATABASE_URL must differ from DATABASE_URL.")
+    return url
+
+
+@pytest.fixture(scope="session")
+def test_engine():
+    url = _test_database_url()
+    engine = create_engine(url, pool_pre_ping=True)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        yield engine
+    except Exception as exc:
+        pytest.fail(
+            f"PostgreSQL test database is unavailable: {exc}",
+            pytrace=False,
+        )
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def test_session(test_engine):
+    with Session(test_engine) as session:
+        yield session
+
+
+@pytest.fixture(autouse=True)
+def clean_test_repositories(test_engine):
+    with Session(test_engine) as session:
+        session.query(Repository).filter(
+            Repository.url.startswith(TEST_REPOSITORY_PREFIX)
+        ).delete(synchronize_session=False)
+        session.commit()
+
+    yield
+
+    with Session(test_engine) as session:
+        session.query(Repository).filter(
+            Repository.url.startswith(TEST_REPOSITORY_PREFIX)
+        ).delete(synchronize_session=False)
+        session.commit()
+
+
+def _unique_url(label: str) -> str:
+    return f"{TEST_REPOSITORY_PREFIX}{label}-{uuid.uuid4()}"
+
+
+def _embedding(first_axis: float = 1.0, second_axis: float = 0.0) -> np.ndarray:
+    vector = np.zeros(384, dtype=np.float32)
+    vector[0] = first_axis
+    vector[1] = second_axis
+    norm = float(np.linalg.norm(vector))
+    return vector / norm
+
+
+def _chunk(
+    chunk_id: str,
+    content: str,
+    *,
+    file_path: str = "src/example.py",
+    name: str | None = "example",
+    chunk_type: str = "function",
+    parent_name: str | None = None,
+    start_line: int = 1,
+    end_line: int = 3,
+) -> dict:
+    return {
+        "chunk_id": chunk_id,
+        "file_path": file_path,
+        "name": name,
+        "type": chunk_type,
+        "parent_name": parent_name,
+        "start_line": start_line,
+        "end_line": end_line,
+        "content": content,
+    }
+
+
+def test_database_connectivity(test_engine):
+    inspector = inspect(test_engine)
+    with test_engine.connect() as connection:
+        assert connection.execute(text("SELECT 1")).scalar_one() == 1
+        extension_exists = connection.execute(
+            text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
+        ).scalar_one()
+        migration = connection.execute(
+            text(
+                "SELECT version_num FROM alembic_version "
+                "WHERE version_num = '0001_initial'"
+            )
+        ).scalar_one_or_none()
+
+    assert extension_exists is True
+    assert migration == "0001_initial"
+    assert inspector.has_table("repositories")
+    assert inspector.has_table("code_chunks")
+
+
+def test_store_repository_and_code_chunks(test_session):
+    url = _unique_url("stored")
+    chunks = [
+        _chunk("A1", "def alpha():\n    return 1", file_path="src/a.py"),
+        _chunk(
+            "A2",
+            "class Alpha:\n    enabled = True",
+            file_path="src/a.py",
+            name="Alpha",
+            chunk_type="class",
+            parent_name=None,
+            start_line=5,
+            end_line=6,
+        ),
+    ]
+    embeddings = [_embedding(), _embedding(0.0, 1.0)]
+
+    repository = store_repository_chunks(
+        test_session, url, "Stored Repository", chunks, embeddings
+    )
+    test_session.commit()
+    test_session.expire_all()
+
+    stored_repository = test_session.scalar(
+        select(Repository).where(Repository.url == url)
+    )
+    assert stored_repository is not None
+    assert stored_repository.id == repository.id
+    assert stored_repository.name == "Stored Repository"
+
+    stored_chunks = test_session.scalars(
+        select(CodeChunk)
+        .where(CodeChunk.repository_id == repository.id)
+        .order_by(CodeChunk.chunk_id)
+    ).all()
+    assert [chunk.chunk_id for chunk in stored_chunks] == ["A1", "A2"]
+
+    by_id = {chunk.chunk_id: chunk for chunk in stored_chunks}
+    assert by_id["A1"].file_path == "src/a.py"
+    assert by_id["A1"].name == "example"
+    assert by_id["A1"].chunk_type == "function"
+    assert by_id["A1"].start_line == 1
+    assert by_id["A1"].end_line == 3
+    assert by_id["A1"].content == "def alpha():\n    return 1"
+    assert by_id["A2"].parent_name is None
+    assert np.asarray(by_id["A1"].embedding, dtype=np.float32).shape == (384,)
+
+
+def test_cosine_similarity_ranking(test_session):
+    url = _unique_url("similarity")
+    vector_a = _embedding()
+    vector_b = _embedding(0.8, 0.6)
+    vector_c = _embedding(0.0, 1.0)
+    chunks = [
+        _chunk("identical", "identical"),
+        _chunk("similar", "similar"),
+        _chunk("orthogonal", "orthogonal"),
+    ]
+
+    store_repository_chunks(
+        test_session,
+        url,
+        "Similarity Repository",
+        chunks,
+        [vector_a, vector_b, vector_c],
+    )
+    test_session.commit()
+
+    results = search_code_chunks(test_session, vector_a, top_k=3, repository_url=url)
+    assert [chunk.chunk_id for chunk, _ in results] == [
+        "identical",
+        "similar",
+        "orthogonal",
+    ]
+    scores = [score for _, score in results]
+    assert scores[0] == pytest.approx(1.0, abs=1e-6)
+    assert scores[1] == pytest.approx(0.8, abs=1e-6)
+    assert scores[2] == pytest.approx(0.0, abs=1e-6)
+    assert all(np.isfinite(score) for score in scores)
+    assert scores == sorted(scores, reverse=True)
+
+    limited = search_code_chunks(test_session, vector_a, top_k=1, repository_url=url)
+    assert len(limited) == 1
+
+
+def test_repository_filtering(test_session):
+    url_a = _unique_url("filter-a")
+    url_b = _unique_url("filter-b")
+    vector = _embedding()
+
+    store_repository_chunks(
+        test_session,
+        url_a,
+        "Repository A",
+        [_chunk("A-only", "repository a")],
+        [vector],
+    )
+    store_repository_chunks(
+        test_session,
+        url_b,
+        "Repository B",
+        [_chunk("B-only", "repository b")],
+        [vector],
+    )
+    test_session.commit()
+
+    unfiltered = search_code_chunks(test_session, vector, top_k=10)
+    assert {chunk.chunk_id for chunk, _ in unfiltered} >= {"A-only", "B-only"}
+
+    filtered_a = search_code_chunks(
+        test_session, vector, top_k=10, repository_url=url_a
+    )
+    assert [chunk.chunk_id for chunk, _ in filtered_a] == ["A-only"]
+
+    filtered_b = search_code_chunks(
+        test_session, vector, top_k=10, repository_url=url_b
+    )
+    assert [chunk.chunk_id for chunk, _ in filtered_b] == ["B-only"]
+
+
+def test_empty_repository(test_session):
+    url = _unique_url("empty")
+    store_repository_chunks(test_session, url, "Empty Repository", [], [])
+    test_session.commit()
+
+    repository = test_session.scalar(select(Repository).where(Repository.url == url))
+    assert repository is not None
+    assert (
+        test_session.scalars(
+            select(CodeChunk).where(CodeChunk.repository_id == repository.id)
+        ).all()
+        == []
+    )
+    assert (
+        search_code_chunks(test_session, _embedding(), top_k=5, repository_url=url)
+        == []
+    )
+
+
+def test_duplicate_chunk_protection(test_engine, test_session):
+    url_a = _unique_url("duplicates-a")
+    url_b = _unique_url("duplicates-b")
+    vector = _embedding()
+    chunk = _chunk("shared-id", "first")
+
+    store_repository_chunks(test_session, url_a, "Repository A", [chunk], [vector])
+    test_session.commit()
+    repository_a = test_session.scalar(
+        select(Repository).where(Repository.url == url_a)
+    )
+
+    with Session(test_engine) as duplicate_session:
+        duplicate_session.add(
+            CodeChunk(
+                repository_id=repository_a.id,
+                chunk_id="shared-id",
+                file_path="src/duplicate.py",
+                name="duplicate",
+                chunk_type="function",
+                parent_name=None,
+                start_line=1,
+                end_line=1,
+                content="duplicate",
+                embedding=vector.tolist(),
+            )
+        )
+        with pytest.raises(IntegrityError):
+            duplicate_session.flush()
+        duplicate_session.rollback()
+
+    store_repository_chunks(
+        test_session,
+        url_b,
+        "Repository B",
+        [_chunk("shared-id", "same id in another repository")],
+        [vector],
+    )
+    test_session.commit()
+    assert (
+        test_session.scalar(select(Repository).where(Repository.url == url_b))
+        is not None
+    )
+
+
+def test_repository_snapshot_replacement(test_session):
+    url = _unique_url("replacement")
+    vector = _embedding()
+    initial = [
+        _chunk("A1", "first"),
+        _chunk("A2", "second"),
+        _chunk("A3", "third"),
+    ]
+    store_repository_chunks(
+        test_session,
+        url,
+        "Replacement Repository",
+        initial,
+        [vector, vector, vector],
+    )
+    test_session.commit()
+
+    replacement = [
+        _chunk("A1", "replacement first"),
+        _chunk("A4", "fourth"),
+    ]
+    repository = store_repository_chunks(
+        test_session,
+        url,
+        "Replacement Repository Updated",
+        replacement,
+        [vector, vector],
+    )
+    test_session.commit()
+
+    repository_records = test_session.scalars(
+        select(Repository).where(Repository.url == url)
+    ).all()
+    assert len(repository_records) == 1
+    assert repository_records[0].name == "Replacement Repository Updated"
+
+    chunks = test_session.scalars(
+        select(CodeChunk)
+        .where(CodeChunk.repository_id == repository.id)
+        .order_by(CodeChunk.chunk_id)
+    ).all()
+    assert {chunk.chunk_id for chunk in chunks} == {"A1", "A4"}
+    by_id = {chunk.chunk_id: chunk for chunk in chunks}
+    assert by_id["A1"].content == "replacement first"
+
+
+def test_transaction_rollback(test_engine, test_session):
+    url = _unique_url("rollback")
+    vector = _embedding()
+
+    store_repository_chunks(
+        test_session,
+        url,
+        "Rolled Back Repository",
+        [_chunk("rollback-1", "must not persist")],
+        [vector],
+    )
+    test_session.flush()
+    test_session.rollback()
+
+    with Session(test_engine) as fresh_session:
+        repository = fresh_session.scalar(
+            select(Repository).where(Repository.url == url)
+        )
+        assert repository is None
+        assert (
+            fresh_session.scalar(
+                select(CodeChunk).where(CodeChunk.content == "must not persist")
+            )
+            is None
+        )
+
+
+def test_foreign_key_cascade(test_session):
+    url = _unique_url("cascade")
+    repository = store_repository_chunks(
+        test_session,
+        url,
+        "Cascade Repository",
+        [_chunk("cascade-1", "cascade content")],
+        [_embedding()],
+    )
+    test_session.commit()
+    repository_id = repository.id
+
+    test_session.execute(delete(Repository).where(Repository.id == repository_id))
+    test_session.commit()
+
+    assert test_session.get(Repository, repository_id) is None
+    assert (
+        test_session.scalar(
+            select(CodeChunk).where(CodeChunk.repository_id == repository_id)
+        )
+        is None
+    )
+
+
+def test_retrieval_edge_cases(test_session):
+    vector = _embedding()
+    missing_url = _unique_url("missing")
+
+    assert search_code_chunks(test_session, vector, top_k=5) == []
+    assert (
+        search_code_chunks(test_session, vector, top_k=5, repository_url=missing_url)
+        == []
+    )
+
+    url = _unique_url("edge")
+    store_repository_chunks(
+        test_session,
+        url,
+        "Edge Repository",
+        [
+            _chunk("edge-1", "edge one"),
+            _chunk("edge-2", "edge two"),
+        ],
+        [_embedding(), _embedding(0.8, 0.6)],
+    )
+    test_session.commit()
+
+    assert len(search_code_chunks(test_session, vector, top_k=1)) <= 1
+    assert len(search_code_chunks(test_session, vector, top_k=20)) == 2
+    assert (
+        search_code_chunks(test_session, vector, top_k=5, repository_url=missing_url)
+        == []
+    )

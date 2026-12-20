@@ -1,6 +1,9 @@
 [tool.pytest.ini_options]
 testpaths = ["backend", "tests"]
 python_files = ["test_*.py"]
+markers = [
+    "integration: requires an explicitly configured PostgreSQL test database",
+]
 
 [tool.ruff]
 line-length = 88

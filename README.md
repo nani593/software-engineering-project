@@ -1,20 +1,117 @@
 # Repository Code Assistant
 
 A Python project for ingesting GitHub repositories and preparing code for
-retrieval-augmented question answering. The current backend includes repository
-loading, file filtering, parsing, chunking, embeddings, and an optional Groq
-chat model.
+retrieval-augmented question answering. The backend includes repository
+loading, file filtering, parsing, chunking, embeddings, PostgreSQL/pgvector
+storage and vector similarity retrieval, plus an optional Groq chat model.
 
 ## Setup
 
 1. Create and activate a Python virtual environment.
 2. Install dependencies with `pip install -r requirements.txt`.
-3. Copy `.env.example` to `.env` and set `GROQ_API_KEY` to use the chat model.
+3. Copy `.env.example` to `.env` and configure the values you need.
 4. Run automated tests with `pytest`.
 5. Run the manual ingestion smoke scripts when a local sample repository is
-   available, for example `python -m backend.test_code_parser` or
-   `python -m backend.test_code_chunker`.
+   available, for example `python -m backend.test_code_parser`.
 
-The repository loader currently clones public GitHub HTTPS repositories into
-`data/repositories/`. Do not commit credentials, cloned repositories, or other
-generated data.
+## PostgreSQL + pgvector
+
+The vector store uses PostgreSQL with the pgvector extension and the
+384-dimensional normalized embeddings produced by
+`BAAI/bge-small-en-v1.5`.
+
+1. Set a local password in `.env` (never commit this file).
+2. Start PostgreSQL: `docker compose up -d postgres`.
+3. Install Python dependencies: `pip install -r requirements.txt`.
+4. Apply the schema: `alembic upgrade head`.
+
+Alembic reads `DATABASE_URL` from `.env`; make sure `.env` has been copied
+from `.env.example` and its PostgreSQL password matches the one configured for
+the database.
+
+The Compose service uses the `pgvector/pgvector:pg16` image, persists data in
+the `postgres_data` named volume, and initializes the vector extension.
+Alembic also ensures the extension exists before creating the tables.
+
+Set `DATABASE_URL` to a PostgreSQL SQLAlchemy URL using the psycopg 3 driver,
+for example:
+`postgresql+psycopg://postgres:your-password@localhost:5432/code_assistant`.
+
+### PostgreSQL Integration Testing
+
+Docker is required for the PostgreSQL integration tests. The integration module
+uses a separate database and refuses to run unless `TEST_DATABASE_URL` targets
+a database whose name contains `test`.
+
+1. Start PostgreSQL:
+   `docker compose up -d postgres`
+2. Create the dedicated test database:
+   `docker compose exec postgres psql -U postgres -d postgres -c "CREATE DATABASE code_assistant_test;"`
+3. Enable pgvector in the test database:
+   `docker compose exec postgres psql -U postgres -d code_assistant_test -c "CREATE EXTENSION IF NOT EXISTS vector;"`
+4. Copy `.env.example` to `.env` and set matching PostgreSQL passwords in
+   `DATABASE_URL` and `TEST_DATABASE_URL`.
+5. Migrate the test database explicitly:
+
+   PowerShell:
+   ```powershell
+   $testDatabaseUrl = .\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; print(dotenv_values('.env').get('TEST_DATABASE_URL', ''))"
+   if ([string]::IsNullOrWhiteSpace($testDatabaseUrl)) {
+       throw "TEST_DATABASE_URL must be set in .env"
+   }
+   $testDatabaseName = .\.venv\Scripts\python.exe -c "from sqlalchemy.engine import make_url; import sys; print((make_url(sys.argv[1]).database or '').lower())" "$testDatabaseUrl"
+   if (-not $testDatabaseName.Contains("test")) {
+       throw "TEST_DATABASE_URL must target a dedicated test database"
+   }
+   $env:DATABASE_URL = $testDatabaseUrl
+   alembic upgrade head
+   ```
+
+   Bash:
+   ```bash
+   DATABASE_URL="$TEST_DATABASE_URL" alembic upgrade head
+   ```
+
+6. Run integration tests:
+   `pytest backend/test_storage_integration.py --run-integration -v`
+
+Run unit tests separately with `pytest backend/test_storage.py -v`.
+Run the full suite with `pytest -v` after configuring integration tests;
+integration tests are skipped only when `--run-integration` is omitted.
+
+For manual persistence verification:
+
+1. Use a uniquely identified test repository URL and commit it to
+   `TEST_DATABASE_URL` in a SQLAlchemy session.
+2. Run `docker compose restart postgres`, wait until PostgreSQL is healthy,
+   and open a fresh session against `TEST_DATABASE_URL`.
+3. Verify the repository and its chunks are still present and run cosine
+   retrieval successfully.
+4. Delete only the uniquely identified test repository after verification.
+   Do not run `docker compose down -v`, because that deletes the persistent
+   database volume.
+
+### Storage and retrieval API
+
+- `backend.storage.database.create_database_engine()` creates an engine from
+  `DATABASE_URL`; `create_session_factory(engine)` creates sessions.
+- `backend.storage.repository.store_repository_chunks(...)` stores an
+  indexed repository snapshot. It replaces that repository's previous chunks
+  within the caller's transaction; commit or roll back the session explicitly.
+- `backend.storage.retrieval.search_code_chunks(...)` retrieves the nearest
+  chunks using cosine distance, with optional repository URL filtering and
+  configurable `top_k`.
+
+The storage API accepts already-created chunks and embeddings. It deliberately
+does not load repositories, parse files, chunk source, or call the embedding
+model; those remain separate pipeline stages.
+
+## Scope
+
+This milestone implements vector persistence and cosine-similarity retrieval.
+Hybrid retrieval (PostgreSQL full-text search/BM25, fusion such as RRF, and
+reranking) is a later milestone.
+
+The repository loader clones public GitHub HTTPS repositories into
+`data/repositories/`. Do not commit credentials, cloned repositories, or
+other generated data.
