@@ -121,15 +121,15 @@ After pulling the hybrid retrieval branch, run these commands in PowerShell from
 
 ```powershell
 docker compose up -d postgres
-$testDatabaseUrl = .\\.venv\\Scripts\\python.exe -c "from dotenv import dotenv_values; print(dotenv_values('.env').get('TEST_DATABASE_URL', ''))"
+$testDatabaseUrl = .\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; print(dotenv_values('.env').get('TEST_DATABASE_URL', ''))"
 if ([string]::IsNullOrWhiteSpace($testDatabaseUrl)) { throw "Set TEST_DATABASE_URL in .env first" }
-$testDatabaseName = .\\.venv\\Scripts\\python.exe -c "from sqlalchemy.engine import make_url; import sys; print((make_url(sys.argv[1]).database or '').lower())" "$testDatabaseUrl"
+$testDatabaseName = .\.venv\Scripts\python.exe -c "from sqlalchemy.engine import make_url; import sys; print((make_url(sys.argv[1]).database or '').lower())" "$testDatabaseUrl"
 if (-not $testDatabaseName.Contains("test")) { throw "TEST_DATABASE_URL must use a dedicated test database" }
 $env:DATABASE_URL = $testDatabaseUrl
 alembic upgrade head
 Remove-Item Env:DATABASE_URL
 pytest backend/test_storage.py -q
-$env:DATABASE_URL = .\\.venv\\Scripts\\python.exe -c "from dotenv import dotenv_values; print(dotenv_values('.env').get('DATABASE_URL', ''))"
+$env:DATABASE_URL = .\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; print(dotenv_values('.env').get('DATABASE_URL', ''))"
 $env:TEST_DATABASE_URL = $testDatabaseUrl
 pytest backend/test_storage_integration.py --run-integration -v
 ruff check .

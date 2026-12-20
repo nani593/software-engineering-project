@@ -10,7 +10,13 @@ branch_labels = None
 depends_on = None
 
 SEARCH_VECTOR_EXPRESSION = (
-    "to_tsvector('simple'::regconfig, coalesce(replace(file_path, '_', ' '), '') || ' ' || coalesce(replace(name, '_', ' '), '') || ' ' || coalesce(replace(parent_name, '_', ' '), '') || ' ' || coalesce(replace(chunk_type, '_', ' '), '') || ' ' || replace(content, '_', ' '))")
+    "to_tsvector('simple'::regconfig, "
+    "coalesce(replace(file_path, '_', ' '), '') || ' ' || "
+    "coalesce(replace(name, '_', ' '), '') || ' ' || "
+    "coalesce(replace(parent_name, '_', ' '), '') || ' ' || "
+    "coalesce(replace(chunk_type, '_', ' '), '') || ' ' || "
+    "replace(content, '_', ' '))"
+)
 
 
 def upgrade() -> None:
