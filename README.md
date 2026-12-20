@@ -106,6 +106,27 @@ The storage API accepts already-created chunks and embeddings. It deliberately
 does not load repositories, parse files, chunk source, or call the embedding
 model; those remain separate pipeline stages.
 
+For ingestion, create the embedder before chunking and pass its tokenizer and
+sequence limit to the chunker. Small chunks are kept unchanged; oversized
+functions and methods are split at complete top-level statement boundaries.
+Each segment repeats the definition header and retains source file, parent,
+and line-range metadata. The embedder independently validates every prepared
+chunk before encoding.
+
+```python
+embedder = CodeEmbedder()
+chunks = create_code_chunks(
+    code_units,
+    tokenizer=embedder.model.tokenizer,
+    max_sequence_length=embedder.max_sequence_length,
+)
+embeddings = embedder.embed_documents(chunks)
+```
+
+If a single statement is itself too large to fit, chunking raises a clear
+error rather than truncating source code. Oversized class-context chunks are
+also rejected rather than silently truncated.
+
 ## Retrieval scope
 
 The retrieval layer supports vector cosine similarity, PostgreSQL full-text keyword retrieval, and hybrid candidate fusion with reciprocal-rank fusion (RRF). PostgreSQL `ts_rank_cd` is a native full-text ranking function, not BM25. Learned reranking and retrieval-quality benchmarking remain future work.
