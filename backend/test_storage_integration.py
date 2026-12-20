@@ -17,7 +17,11 @@ from sqlalchemy.orm import Session
 
 from backend.storage.models import CodeChunk, Repository
 from backend.storage.repository import store_repository_chunks
-from backend.storage.retrieval import search_code_chunks
+from backend.storage.retrieval import (
+    search_code_chunks,
+    search_code_chunks_by_keyword,
+    search_hybrid_code_chunks,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -131,14 +135,18 @@ def test_database_connectivity(test_engine):
         migration = connection.execute(
             text(
                 "SELECT version_num FROM alembic_version "
-                "WHERE version_num = '0001_initial'"
+                "WHERE version_num = '0002_hybrid_search'"
             )
         ).scalar_one_or_none()
 
     assert extension_exists is True
-    assert migration == "0001_initial"
+    assert migration == "0002_hybrid_search"
     assert inspector.has_table("repositories")
     assert inspector.has_table("code_chunks")
+    columns = {column["name"] for column in inspector.get_columns("code_chunks")}
+    assert "search_vector" in columns
+    indexes = inspector.get_indexes("code_chunks")
+    assert any(index["name"] == "ix_code_chunks_search_vector" for index in indexes)
 
 
 def test_store_repository_and_code_chunks(test_session):
@@ -451,3 +459,162 @@ def test_retrieval_edge_cases(test_session):
         search_code_chunks(test_session, vector, top_k=5, repository_url=missing_url)
         == []
     )
+
+
+def test_keyword_retrieval_matches_identifiers_and_file_metadata(test_session):
+    url = _unique_url("keyword")
+    chunks = [
+        _chunk(
+            "keyword-target",
+            "def store_repository_chunks(session):\n    return persist_snapshot()",
+            file_path="backend/storage/repository.py",
+            name="store_repository_chunks",
+        ),
+        _chunk(
+            "unrelated",
+            "def calculate_total(items):\n    return sum(items)",
+            file_path="backend/utils/math_helpers.py",
+            name="calculate_total",
+        ),
+        _chunk(
+            "filename-match",
+            "def load_config():\n    return {}",
+            file_path="backend/storage/config_loader.py",
+            name="load_config",
+        ),
+    ]
+    store_repository_chunks(
+        test_session,
+        url,
+        "Keyword Repository",
+        chunks,
+        [_embedding(), _embedding(0.0, 1.0), _embedding(0.8, 0.6)],
+    )
+    test_session.commit()
+
+    exact_identifier = search_code_chunks_by_keyword(
+        test_session, "store_repository_chunks", repository_url=url
+    )
+    assert exact_identifier
+    assert exact_identifier[0][0].chunk_id == "keyword-target"
+
+    constituent_terms = search_code_chunks_by_keyword(
+        test_session, "store repository chunks", repository_url=url
+    )
+    assert constituent_terms
+    assert constituent_terms[0][0].chunk_id == "keyword-target"
+
+    file_match = search_code_chunks_by_keyword(
+        test_session, "config_loader.py", repository_url=url
+    )
+    assert file_match
+    assert file_match[0][0].chunk_id == "filename-match"
+
+
+def test_keyword_retrieval_repository_filter_and_top_k(test_session):
+    url_a = _unique_url("keyword-filter-a")
+    url_b = _unique_url("keyword-filter-b")
+    vector = _embedding()
+    for url, chunk_id in ((url_a, "alpha"), (url_b, "beta")):
+        store_repository_chunks(
+            test_session,
+            url,
+            f"Keyword {chunk_id}",
+            [_chunk(chunk_id, "def shared_search_term(): pass", name="shared_search_term")],
+            [vector],
+        )
+    test_session.commit()
+
+    all_results = search_code_chunks_by_keyword(
+        test_session, "shared_search_term", top_k=10
+    )
+    assert {chunk.chunk_id for chunk, _ in all_results} >= {"alpha", "beta"}
+    filtered = search_code_chunks_by_keyword(
+        test_session, "shared_search_term", top_k=1, repository_url=url_a
+    )
+    assert [chunk.chunk_id for chunk, _ in filtered] == ["alpha"]
+
+
+def test_keyword_retrieval_no_match_and_punctuation_only(test_session):
+    url = _unique_url("keyword-empty")
+    store_repository_chunks(
+        test_session,
+        url,
+        "Keyword Empty",
+        [_chunk("one", "def existing_function(): pass")],
+        [_embedding()],
+    )
+    test_session.commit()
+
+    assert search_code_chunks_by_keyword(
+        test_session, "nonexistent_identifier", repository_url=url
+    ) == []
+    assert search_code_chunks_by_keyword(
+        test_session, "!!! ???", repository_url=url
+    ) == []
+
+
+def test_hybrid_retrieval_fuses_keyword_and_vector_results(test_session):
+    url = _unique_url("hybrid")
+    chunks = [
+        _chunk(
+            "keyword-hit",
+            "def exact_lookup_target():\n    return 'keyword match'",
+            name="exact_lookup_target",
+        ),
+        _chunk("vector-hit", "unrelated source code", name="unrelated"),
+        _chunk("neither", "another unrelated implementation", name="other"),
+    ]
+    store_repository_chunks(
+        test_session,
+        url,
+        "Hybrid Repository",
+        chunks,
+        [_embedding(0.8, 0.6), _embedding(), _embedding(0.0, 1.0)],
+    )
+    test_session.commit()
+
+    keyword = search_code_chunks_by_keyword(
+        test_session, "exact_lookup_target", repository_url=url, top_k=3
+    )
+    vector = search_code_chunks(
+        test_session, _embedding(), repository_url=url, top_k=3
+    )
+    hybrid = search_hybrid_code_chunks(
+        test_session,
+        "exact_lookup_target",
+        _embedding(),
+        repository_url=url,
+        top_k=3,
+        candidate_k=3,
+    )
+
+    assert keyword[0][0].chunk_id == "keyword-hit"
+    assert vector[0][0].chunk_id == "vector-hit"
+    assert hybrid[0][0].chunk_id in {"keyword-hit", "vector-hit"}
+    assert len({chunk.id for chunk, _ in hybrid}) == len(hybrid)
+    assert len(hybrid) == 3
+
+
+def test_hybrid_retrieval_respects_repository_filter(test_session):
+    url_a = _unique_url("hybrid-filter-a")
+    url_b = _unique_url("hybrid-filter-b")
+    vector = _embedding()
+    for url, chunk_id in ((url_a, "in-a"), (url_b, "in-b")):
+        store_repository_chunks(
+            test_session,
+            url,
+            f"Hybrid {chunk_id}",
+            [_chunk(chunk_id, "def filtered_hybrid_lookup(): pass")],
+            [vector],
+        )
+    test_session.commit()
+
+    results = search_hybrid_code_chunks(
+        test_session,
+        "filtered_hybrid_lookup",
+        vector,
+        repository_url=url_a,
+        top_k=5,
+    )
+    assert [chunk.chunk_id for chunk, _ in results] == ["in-a"]
