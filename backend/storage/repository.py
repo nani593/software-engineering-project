@@ -1,16 +1,17 @@
 """Persistence operations for a repository's complete indexed snapshot."""
-import math
 from collections.abc import Sequence
 
 import numpy as np
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from backend.storage.models import CodeChunk, Repository, EMBEDDING_DIMENSION
+from backend.storage.models import CodeChunk, EMBEDDING_DIMENSION, Repository
 
 
 def _validated_embeddings(embeddings: Sequence[Sequence[float]]) -> np.ndarray:
     vectors = np.asarray(embeddings, dtype=np.float32)
+    if vectors.size == 0:
+        return np.empty((0, EMBEDDING_DIMENSION), dtype=np.float32)
     if vectors.ndim != 2 or vectors.shape[1] != EMBEDDING_DIMENSION:
         raise ValueError(
             f"Expected embeddings with shape (n, {EMBEDDING_DIMENSION}); "
@@ -18,7 +19,7 @@ def _validated_embeddings(embeddings: Sequence[Sequence[float]]) -> np.ndarray:
         )
     if not np.isfinite(vectors).all():
         raise ValueError("Embeddings must contain only finite values.")
-    if len(vectors) and not np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-4):
+    if not np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-4):
         raise ValueError("Embeddings must be L2-normalized.")
     return vectors
 
@@ -45,7 +46,9 @@ def store_repository_chunks(
     for index, chunk in enumerate(chunks):
         missing = [field for field in required if field not in chunk]
         if missing:
-            raise ValueError(f"Chunk {index} is missing required fields: {', '.join(missing)}")
+            raise ValueError(
+                f"Chunk {index} is missing required fields: {', '.join(missing)}"
+            )
         if not chunk["content"].strip() or not chunk["file_path"].strip():
             raise ValueError(f"Chunk {index} has empty source content or file path.")
         if chunk["start_line"] < 1 or chunk["end_line"] < chunk["start_line"]:

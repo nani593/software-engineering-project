@@ -11,6 +11,10 @@ def test_embedding_validation_accepts_normalized_384_vectors():
     assert _validated_embeddings(vectors).shape == (2, 384)
 
 
+def test_embedding_validation_accepts_empty_batch():
+    assert _validated_embeddings([]).shape == (0, 384)
+
+
 @pytest.mark.parametrize(
     "vectors",
     [
@@ -27,8 +31,10 @@ def test_embedding_validation_rejects_invalid_vectors(vectors):
 
 @pytest.mark.parametrize("top_k", [0, -1, True, 1.5])
 def test_retrieval_rejects_invalid_top_k(top_k):
+    query = np.zeros(384, dtype=np.float32)
+    query[0] = 1.0
     with pytest.raises(ValueError, match="top_k"):
-        search_code_chunks(None, np.eye(1, 384, 0, dtype=np.float32)[0], top_k=top_k)
+        search_code_chunks(None, query, top_k=top_k)
 
 
 def test_retrieval_rejects_wrong_query_dimension():
