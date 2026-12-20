@@ -159,10 +159,8 @@ def _split_oversized_function(
     def make_part(start: int, end: int) -> dict:
         body = "\n".join(lines[start:end])
         content = f"{header}\n{body}" if header else body
-        source_start = (
-            chunk["start_line"] if start == 0
-            else chunk["start_line"] + start
-        )
+        # Every segment repeats the original definition header.
+        source_start = chunk["start_line"]
         source_end = chunk["start_line"] + end - 1
         part = {
             **chunk,
