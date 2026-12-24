@@ -8,7 +8,7 @@ from git.exc import GitCommandError
 REPOSITORY_DIR = Path("data/repositories")
 
 
-def clone_repository(repository_url: str) -> str:
+def normalize_repository_url(repository_url: str) -> str:
 
     # Accept public GitHub HTTPS URLs only
     pattern = (
@@ -26,12 +26,17 @@ def clone_repository(repository_url: str) -> str:
 
     repo_name = repo_name.removesuffix(".git")
 
-    if not repo_name:
+    if owner in {".", ".."} or repo_name in {"", ".", ".."}:
         raise ValueError("Invalid repository name")
 
-    REPOSITORY_DIR.mkdir(parents=True, exist_ok=True)
+    return f"https://github.com/{owner}/{repo_name}".lower()
 
-    destination = REPOSITORY_DIR / f"{owner}_{repo_name}"
+
+def clone_repository(repository_url: str, *, directory: Path = REPOSITORY_DIR) -> str:
+    repository_url = normalize_repository_url(repository_url)
+    owner, repo_name = repository_url.split("/")[-2:]
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / f"{owner}_{repo_name}"
 
     if destination.exists():
         raise FileExistsError(

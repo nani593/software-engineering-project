@@ -41,6 +41,10 @@ IGNORED_FILES = {
 MAX_FILE_SIZE = 1 * 1024 * 1024  # 1 MB
 
 
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
 def discover_files(repository_path: str) -> list[Path]:
 
     root = Path(repository_path).resolve()
@@ -50,7 +54,7 @@ def discover_files(repository_path: str) -> list[Path]:
 
     discovered_files = []
 
-    for current_path, directories, filenames in root.walk():
+    for current_path, directories, filenames in root.walk(on_error=_raise_walk_error):
 
         # Avoid traversing unwanted directories
         directories[:] = [
@@ -76,10 +80,7 @@ def discover_files(repository_path: str) -> list[Path]:
                 continue
 
             # Check file size
-            try:
-                if file_path.stat().st_size > MAX_FILE_SIZE:
-                    continue
-            except OSError:
+            if file_path.stat().st_size > MAX_FILE_SIZE:
                 continue
 
             discovered_files.append(file_path)

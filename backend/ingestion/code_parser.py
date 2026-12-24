@@ -4,6 +4,8 @@ from pathlib import Path
 import tree_sitter_python as tspython
 from tree_sitter import Language, Parser
 
+from backend.ingestion.file_filter import discover_files
+
 PYTHON_LANGUAGE = Language(tspython.language())
 parser = Parser(PYTHON_LANGUAGE)
 
@@ -102,22 +104,15 @@ def extract_code_units(file_path: Path) -> list[dict]:
 
 
 def parse_python_files(repository_path: str) -> list[dict]:
+    """Keep paths stable across clones and propagate read failures to the caller."""
     root = Path(repository_path).resolve()
-
-    if not root.is_dir():
-        raise NotADirectoryError(root)
-
     all_code_units = []
-
-    for file_path in root.rglob("*.py"):
-        if file_path.is_symlink():
+    for file_path in sorted(discover_files(str(root))):
+        if file_path.suffix.lower() != ".py":
             continue
-
-        try:
-            units = extract_code_units(file_path)
-            all_code_units.extend(units)
-
-        except (OSError, ValueError) as exc:
-            print(f"Could not parse {file_path}: {exc}")
+        relative_path = file_path.relative_to(root).as_posix()
+        for unit in extract_code_units(file_path):
+            unit["file_path"] = relative_path
+            all_code_units.append(unit)
 
     return all_code_units

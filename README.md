@@ -37,6 +37,30 @@ Set `DATABASE_URL` to a PostgreSQL SQLAlchemy URL using the psycopg 3 driver,
 for example:
 `postgresql+psycopg://postgres:your-password@localhost:5432/code_assistant`.
 
+### Index or refresh a Python repository
+
+Use Python 3.12 or later (`Path.walk`), Git, and the migrated database above.
+From the project root with the virtual environment active, run
+
+```powershell
+python -m backend.ingestion.pipeline https://github.com/psf/requests
+```
+
+The first run may download the BGE embedding model. Each run shallow-clones
+the current default branch into a temporary directory. Existing local checkouts
+are untouched. The parser applies the file filter and records paths relative
+to the repository root. The reported file count includes only files contributing
+searchable chunks.
+
+Cloning, parsing, chunking and embedding finish before a database transaction
+starts. This keeps the transaction short. If writing the new chunks fails,
+rollback restores the previous snapshot. An empty result is rejected to avoid
+erasing a useful index. A successful refresh replaces the entire snapshot.
+
+Use the printed lowercase URL without a trailing slash or `.git` for
+repository-scoped search. Storage matches URLs exactly, so older rows stored
+under other spellings remain separate.
+
 ### PostgreSQL Integration Testing
 
 Docker is required for the PostgreSQL integration tests. The integration module
