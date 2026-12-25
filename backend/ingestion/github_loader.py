@@ -8,6 +8,10 @@ from git.exc import GitCommandError
 REPOSITORY_DIR = Path("data/repositories")
 
 
+class CloneError(RuntimeError):
+    """Git could not fetch the requested repository."""
+
+
 def normalize_repository_url(repository_url: str) -> str:
 
     # Accept public GitHub HTTPS URLs only
@@ -24,9 +28,13 @@ def normalize_repository_url(repository_url: str) -> str:
 
     owner, repo_name = match.groups()
 
-    repo_name = repo_name.removesuffix(".git")
+    repo_name = repo_name.lower().removesuffix(".git")
 
-    if owner in {".", ".."} or repo_name in {"", ".", ".."}:
+    if (
+        owner in {".", ".."}
+        or repo_name in {"", ".", ".."}
+        or repo_name.endswith(".git")
+    ):
         raise ValueError("Invalid repository name")
 
     return f"https://github.com/{owner}/{repo_name}".lower()
@@ -47,11 +55,20 @@ def clone_repository(repository_url: str, *, directory: Path = REPOSITORY_DIR) -
         Repo.clone_from(
             repository_url,
             destination,
-            depth=1
+            depth=1,
+            # Public indexing must not wait for an interactive login or use
+            # the developer's configured Git credential helper.
+            env={
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_ASKPASS": "",
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "credential.helper",
+                "GIT_CONFIG_VALUE_0": "",
+            },
         )
 
     except GitCommandError as exc:
-        raise RuntimeError(
+        raise CloneError(
             f"Repository cloning failed: {exc}"
         ) from exc
 

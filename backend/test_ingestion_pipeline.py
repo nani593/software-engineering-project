@@ -14,8 +14,11 @@ URL = "https://github.com/example/demo"
 
 @pytest.fixture
 def checkout(monkeypatch):
-    def clone(url, destination, depth):
+    def clone(url, destination, depth, env):
         assert url == URL and depth == 1
+        assert env["GIT_TERMINAL_PROMPT"] == "0"
+        assert env["GIT_CONFIG_KEY_0"] == "credential.helper"
+        assert env["GIT_CONFIG_VALUE_0"] == ""
         (destination / "src").mkdir(parents=True)
         (destination / "src" / "app.py").write_text("def run(): return 42")
         (destination / ".venv").mkdir()
@@ -71,7 +74,7 @@ def test_refresh_replaces_snapshot_and_rolls_back_failure(
 
 
 def test_empty_snapshot_never_writes(checkout, embedder):
-    checkout.side_effect = lambda url, destination, depth: destination.mkdir()
+    checkout.side_effect = lambda url, destination, **kwargs: destination.mkdir()
     factory = Mock()
     with pytest.raises(ValueError, match="No indexable"):
         pipeline.index_repository(URL, factory, embedder=embedder)

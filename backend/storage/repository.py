@@ -69,7 +69,7 @@ def store_repository_chunks(
         )
 
     repository = session.scalar(
-        select(Repository).where(Repository.url == repository_url)
+        select(Repository).where(Repository.url == repository_url).with_for_update()
     )
     if repository is None:
         repository = Repository(name=repository_name, url=repository_url)

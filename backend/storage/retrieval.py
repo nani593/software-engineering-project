@@ -138,6 +138,17 @@ def search_hybrid_code_chunks(
         raise ValueError("query must not be empty.")
     vector = _validated_query_embedding(query_embedding)
 
+    # At READ COMMITTED each SELECT takes a fresh snapshot. Hold a shared
+    # parent lock across both rankings while refresh takes an exclusive lock.
+    if repository_url is not None:
+        repository_id = session.scalar(
+            select(Repository.id)
+            .where(Repository.url == repository_url)
+            .with_for_update(read=True)
+        )
+        if repository_id is None:
+            return []
+
     keyword_results = search_code_chunks_by_keyword(
         session, query, top_k=candidate_k, repository_url=repository_url
     )

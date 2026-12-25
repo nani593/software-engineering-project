@@ -6,12 +6,16 @@ from langchain_groq import ChatGroq
 load_dotenv()
 
 
+class MissingLLMConfiguration(ValueError):
+    """The answer provider has not been configured."""
+
+
 def get_llm():
 
     api_key = os.getenv("GROQ_API_KEY")
 
     if not api_key:
-        raise ValueError("GROQ_API_KEY is missing")
+        raise MissingLLMConfiguration("GROQ_API_KEY is missing")
 
     return ChatGroq(
         model=os.getenv(

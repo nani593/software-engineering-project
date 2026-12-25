@@ -8,7 +8,7 @@ import pytest
 from groq import APIError, RateLimitError
 
 from backend import answer
-from backend.search import SearchHit
+from backend.search import SearchHit, _rank_candidates
 from backend.validate_answers import validate_answers
 
 
@@ -53,6 +53,7 @@ def test_repository_answer_maps_ids_and_reuses_citations(monkeypatch):
     assert payload["excerpts"][2] == {
         "id": 3,
         "path": "c.py",
+        "symbol": "c",
         "start_line": 3,
         "end_line": 7,
         "content": hits[2].content,
@@ -64,6 +65,72 @@ def test_no_hits_skips_groq(monkeypatch):
     monkeypatch.setattr(answer, "get_llm", get_model)
     assert answer.generate_answer("why?", []) == answer.Answer(answer.NO_EVIDENCE, ())
     get_model.assert_not_called()
+
+
+def test_redirect_context_prefers_implementation_and_keeps_citation_identity():
+    test = replace(hit("test_manual_redirect"), file_path="tests/test_requests.py")
+    digest = replace(hit("handle_redirect"), parent_name="HTTPDigestAuth")
+    send = replace(hit("send"), parent_name="Session", file_path="src/sessions.py")
+    target = replace(hit("get_redirect_target"), parent_name="SessionRedirectMixin")
+    candidates = [(test, 0.04), (send, 0.03), (target, 0.02), (digest, 0.01)]
+    question = "How does Requests handle HTTP redirects?"
+    ranked = _rank_candidates(candidates, question, 3)
+    assert ranked == candidates[1:]
+    for query in ("Which tests cover redirects?", "test_manual_redirect"):
+        assert _rank_candidates(candidates, query, 1) == candidates[:1]
+
+    model = Mock()
+    model.invoke.return_value.content = (
+        '{"claims":[{"text":"Session follows redirects.","sources":[1]}]}'
+    )
+    result = answer.generate_answer(question, [h for h, _ in ranked], llm=model)
+    assert result.sources == (send,)
+    payload = json.loads(model.invoke.call_args.args[0][1][1])
+    assert [item["symbol"] for item in payload["excerpts"]] == [
+        "Session.send",
+        "SessionRedirectMixin.get_redirect_target",
+        "HTTPDigestAuth.handle_redirect",
+    ]
+
+
+def test_redirect_flow_filters_unconnected_hooks_before_model_call():
+    def session(name, code):
+        return replace(hit(name), file_path="src/requests/sessions.py", content=code)
+
+    target = session("get_redirect_target", "return resp.headers['location']")
+    send = session("send", "gen = self.resolve_redirects(r, request)")
+    resolve = session("resolve_redirects", "url = self.get_redirect_target(resp)")
+    digest = replace(hit("handle_redirect"), file_path="src/requests/auth.py")
+    hits = [digest, target, send, resolve, hit("test_manual_redirect")]
+    model = Mock()
+    model.invoke.return_value.content = (
+        '{"claims":[{"text":"Follows redirects.","sources":[2,3]}]}'
+    )
+    result = answer.generate_answer(
+        "How does Requests handle HTTP redirects?", hits, llm=model
+    )
+    payload = json.loads(model.invoke.call_args.args[0][1][1])
+    assert [x["symbol"] for x in payload["excerpts"]] == [
+        "get_redirect_target",
+        "send",
+        "resolve_redirects",
+    ]
+    assert result.sources == (send, resolve)
+    for question in [
+        "How does authentication handle redirects?",
+        "How do tests cover redirects?",
+        "How do send and handle_redirect interact?",
+    ]:
+        assert answer._focus_evidence(question, hits) == hits
+
+
+def test_diversity_keeps_two_method_parts_and_backfills_tests():
+    parts = [(replace(hit("send"), chunk_id=str(i)), 1 / i) for i in range(1, 4)]
+    other = (hit("resolve_redirects"), 0.2)
+    test = (hit("test_redirect"), 0.1)
+    candidates = [*parts, other, test]
+    assert _rank_candidates(candidates, "redirects", 3) == [*parts[:2], other]
+    assert _rank_candidates([test], "redirects", 5) == [test]
 
 
 def test_model_can_abstain():
@@ -138,11 +205,11 @@ def test_prompt_budget_preserves_whole_excerpts_and_remaps_ids():
     model = Mock()
     model.invoke.return_value.content = '{"claims":[{"text":"OK","sources":[1]}]}'
     result = answer.generate_answer(
-        "why?", [large, small], llm=model, prompt_budget=1500
+        "why?", [large, small], llm=model, prompt_budget=1800
     )
     assert result.sources == (small,)
     system, human = model.invoke.call_args.args[0]
-    assert len((system[1] + human[1]).encode()) <= 1500
+    assert len((system[1] + human[1]).encode()) <= 1800
     (excerpt,) = json.loads(human[1])["excerpts"]
     assert excerpt["id"] == 1 and excerpt["content"] == small.content
 
@@ -170,6 +237,7 @@ def test_exact_budget_counts_utf8_escaping_separators_and_two_digit_ids():
                 {
                     "id": i,
                     "path": h.file_path,
+                    "symbol": h.name,
                     "start_line": 3,
                     "end_line": 7,
                     "content": h.content,

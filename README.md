@@ -89,6 +89,62 @@ finally:
 Scores reflect reciprocal rank fusion. They are useful for ordering results
 within a query and should not be interpreted as confidence probabilities.
 
+### Local FastAPI server
+
+With the virtual environment active and PostgreSQL migrated, start one worker
+from the project root.
+
+```powershell
+python -m uvicorn backend.api:app --host 127.0.0.1 --port 8000
+```
+
+Open [interactive API docs](http://127.0.0.1:8000/docs) or
+[the OpenAPI schema](http://127.0.0.1:8000/openapi.json). The server has
+no authentication. Keep it on loopback and use a trusted local environment.
+Anyone with access can read indexed source, refresh or delete indexes, and
+use your configured Groq quota. Asking a question sends selected excerpts
+and the question to Groq when evidence is available.
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| GET | `/health` | Checks database connectivity |
+| POST | `/repositories` | Indexes a new repository and returns 201 |
+| GET | `/repositories` | Lists repositories ordered by URL with limit and offset |
+| GET | `/repositories/{id}` | Returns repository metadata |
+| POST | `/repositories/{id}/refresh` | Replaces the snapshot after successful indexing |
+| POST | `/repositories/{id}/search` | Returns ranked code excerpts |
+| POST | `/repositories/{id}/ask` | Returns answer text and sources in citation order |
+| DELETE | `/repositories/{id}` | Deletes the local index and its chunks, returning 204 |
+
+Try these requests in another PowerShell terminal. If the repository already
+exists, use its `id` from the list instead of creating it again.
+
+```powershell
+$api = "http://127.0.0.1:8000"
+Invoke-RestMethod "$api/health"
+Invoke-RestMethod "$api/repositories"
+$body = @{ repository_url = "https://github.com/psf/requests" } | ConvertTo-Json
+$created = Invoke-RestMethod "$api/repositories" -Method Post -ContentType application/json -Body $body
+$repo = "$api/repositories/$($created.repository_id)"
+Invoke-RestMethod "$repo/search" -Method Post -ContentType application/json -Body '{"query":"resolve_redirects","top_k":3}'
+Invoke-RestMethod "$repo/ask" -Method Post -ContentType application/json -Body '{"question":"How are redirects handled?"}'
+```
+
+Indexing and refresh wait for the full operation to finish. The first model
+request may download BGE. One process shares a lazily loaded embedder and
+allows one repository mutation at a time. Duplicate creation and overlapping
+writes return 409. This lock does not coordinate multiple workers or CLI jobs.
+During repository-scoped hybrid search, PostgreSQL holds a shared lock on
+the repository row across both ranking queries. A refresh waits to replace
+the snapshot until that read transaction ends. Search releases the lock
+before the answer provider is called.
+The API accepts `top_k` from 1 to 50 and an optional `prompt_budget` from 1
+to 65,536 bytes for questions. Unknown IDs return 404, invalid inputs return
+422, and provider rate limits return 429. A failed model load returns 503
+and the next model request retries initialization. Health checks database
+connectivity only. Public clones disable Git terminal prompts and credential
+helpers. Use a single optional `.git` suffix on repository URLs.
+
 ### PostgreSQL Integration Testing
 
 Docker is required for the PostgreSQL integration tests. The integration module
@@ -161,9 +217,11 @@ model; those remain separate pipeline stages.
 For ingestion, create the embedder before chunking and pass its tokenizer and
 sequence limit to the chunker. Small chunks are kept unchanged; oversized
 functions and methods are split at complete top-level statement boundaries.
-Each segment repeats the definition header and retains source file, parent,
-and line-range metadata. The embedder independently validates every prepared
-chunk before encoding.
+Each segment keeps its own contiguous source lines. The definition header
+appears only in the first segment. The symbol and parent travel as metadata
+so later excerpts retain their identity. The embedder independently validates
+each prepared chunk before encoding. Refresh previously indexed repositories
+once to replace older split excerpts and their wider line ranges.
 
 ```python
 embedder = CodeEmbedder()
@@ -185,6 +243,19 @@ If metadata leaves insufficient room for source, indexing fails before writing.
 
 The retrieval layer supports vector cosine similarity, PostgreSQL full-text keyword retrieval, and hybrid candidate fusion with reciprocal-rank fusion (RRF). PostgreSQL `ts_rank_cd` is a native full-text ranking function, not BM25. Learned reranking remains future work.
 
+Repository search considers eight extra fused candidates before selecting
+the requested results. For general questions, test files move down five rank
+positions and excerpts beyond the first two for a symbol move down three.
+These are soft preferences. Questions explicitly about tests keep the original
+ranking. The returned score is the original RRF score, so preserve response
+order instead of sorting by score again.
+
+For single-flow "how does" or "how do" questions, the answer builder can narrow
+the evidence to a majority file when it contains three or more symbols and
+references to at least two of them from other excerpts. This heuristic skips
+test questions, compound questions using "and" or "or", and explicit mentions
+of another candidate's module or symbol. Search itself returns the full ranking.
+
 ### Ask a question with source citations
 
 After database setup, index a public Python repository once. If it is already
@@ -201,7 +272,10 @@ ranges, to Groq. If overriding `GROQ_MODEL`, choose a model supporting JSON
 object responses. Empty retrieval skips the model call.
 
 Each claim has numbered references such as `[1]`. The source list maps these
-numbers to `path:start_line-end_line` in the indexed snapshot. The Python
+numbers to `path:start_line-end_line` in the indexed snapshot. Each API hit's
+`source_url` links to those lines on GitHub's current default branch (HEAD).
+If upstream changes, compare with the returned source text or refresh the
+index. The Python
 function `backend.answer.answer_repository` returns the answer text and a
 tuple of cited search hits in citation order. Missing evidence produces a
 message with no citations. Malformed responses and unknown source IDs raise

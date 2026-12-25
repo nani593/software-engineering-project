@@ -210,9 +210,13 @@ def test_oversized_function_is_split_at_statement_boundaries():
         _token_count(chunk, _CharacterTokenizer()) <= 24
         for chunk in chunks
     )
-    assert all(chunk["content"].startswith("def calculate(argument_number):")
-               for chunk in chunks)
-    assert all(chunk["start_line"] == 10 for chunk in chunks)
+    assert "".join(chunk["content"] for chunk in chunks) == content
+    lines = content.splitlines(keepends=True)
+    for chunk in chunks:
+        start = chunk["start_line"] - 10
+        end = chunk["end_line"] - 9
+        assert chunk["content"] == "".join(lines[start:end])
+    assert chunks[1]["start_line"] == chunks[0]["end_line"] + 1
     assert chunks[-1]["end_line"] == 15
 
 
@@ -234,6 +238,27 @@ def test_tokenizer_aware_chunking_preserves_small_chunks():
     assert len(chunks) == 1
     assert chunks[0]["content"] == unit["content"]
     assert chunks[0]["chunk_id"] == "client.py:3-4"
+
+
+def test_split_session_send_cites_only_contiguous_lines():
+    source = (
+        "def send(self, request, **kwargs):\r\n"
+        "    response = self.adapter.send(request, **kwargs)\r\n"
+        "    # Follow redirects when enabled\r\n"
+        "    if allow_redirects:\r\n"
+        "        history = list(self.resolve_redirects(response, request))\r\n"
+        "    response.history = history\r\n"
+        "    return response"
+    )
+    unit = _unit("method", "send", 752, 758, source, parent_name="Session")
+    chunks = create_code_chunks([unit], _CharacterTokenizer(), 26)
+    assert len(chunks) > 1
+    assert "".join(c["content"] for c in chunks) == source
+    lines = source.splitlines(keepends=True)
+    for chunk in chunks:
+        start, end = chunk["start_line"], chunk["end_line"]
+        assert chunk["content"] == "".join(lines[start - 752:end - 751])
+        assert chunk["chunk_id"].startswith(f"client.py:{start}-{end}:")
 
 
 def test_tokenizer_and_limit_must_be_provided_together():

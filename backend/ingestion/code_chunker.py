@@ -188,53 +188,41 @@ def _split_oversized_function(
         )
 
     definition = definitions[0]
-    lines = chunk["content"].splitlines()
-    first_statement_line = definition.body[0].lineno - 1
-    header = "\n".join(lines[:first_statement_line]).rstrip()
-    statements = definition.body
+    lines = chunk["content"].splitlines(keepends=True)
+    # Split only after complete statements. Preserve intervening comments,
+    # decorators and whitespace, including multiple statements on one line.
+    boundaries = sorted({node.end_lineno for node in definition.body} | {len(lines)})
 
     parts = []
-    group_start = None
-    group_end = None
+    group_start = group_end = 0
 
     def make_part(start: int, end: int) -> dict:
-        body = "\n".join(lines[start:end])
-        content = f"{header}\n{body}" if header else body
-        # Every segment repeats the original definition header.
-        source_start = chunk["start_line"]
+        source_start = chunk["start_line"] + start
         source_end = chunk["start_line"] + end - 1
         part = {
             **chunk,
-            "content": content,
+            "content": "".join(lines[start:end]),
             "start_line": source_start,
             "end_line": source_end,
-            "chunk_id": f"{chunk['file_path']}:{source_start}-{source_end}",
+            # An isolated nested definition can also have its own standalone chunk.
+            "chunk_id": (
+                f"{chunk['file_path']}:{source_start}-{source_end}:part{len(parts) + 1}"
+            ),
         }
         return part
 
-    for statement in statements:
-        statement_start = statement.lineno - 1
-        statement_end = statement.end_lineno
-        candidate_start = (
-            statement_start if group_start is None else group_start
-        )
-        candidate_end = statement_end
-        candidate = make_part(candidate_start, candidate_end)
+    for end in boundaries:
+        candidate = make_part(group_start, end)
 
         if _token_count(candidate, tokenizer) <= max_sequence_length:
-            group_start = candidate_start
-            group_end = candidate_end
+            group_end = end
             continue
 
-        if group_start is not None:
+        if group_end > group_start:
             parts.append(make_part(group_start, group_end))
-            group_start = statement_start
-            group_end = statement_end
-            single_statement = make_part(group_start, group_end)
-        else:
-            single_statement = candidate
-            group_start = statement_start
-            group_end = statement_end
+            group_start = group_end
+        group_end = end
+        single_statement = make_part(group_start, group_end)
 
         if _token_count(single_statement, tokenizer) > max_sequence_length:
             raise _NeedsSourceSplit(
@@ -243,7 +231,7 @@ def _split_oversized_function(
                 "statement-level split is not available."
             )
 
-    if group_start is not None:
+    if group_end > group_start:
         parts.append(make_part(group_start, group_end))
 
     if len(parts) < 2:

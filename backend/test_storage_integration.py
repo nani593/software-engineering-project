@@ -11,15 +11,18 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 from dotenv import load_dotenv
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, delete, inspect, select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.answer import answer_repository
+from backend.api import create_app
 from backend.evaluation import evaluate_repository
 from backend.ingestion import pipeline
 from backend.search import search_repository
+from backend.storage import retrieval
 from backend.storage.models import CodeChunk, Repository
 from backend.storage.repository import store_repository_chunks
 from backend.storage.retrieval import (
@@ -158,6 +161,7 @@ def test_index_refresh_and_search(test_engine, monkeypatch, tmp_path):
         assert hit.repository_id == first.repository_id
         assert hit.name == "redirect_target"
         assert hit.file_path == "api.py"
+        assert hit.source_url == f"{url}/blob/HEAD/api.py#L1-L2"
         assert (hit.start_line, hit.end_line) == (1, 2)
         assert hit.score == pytest.approx(2 / 61)
         assert "return 42" in hit.content
@@ -181,6 +185,54 @@ def test_index_refresh_and_search(test_engine, monkeypatch, tmp_path):
         )
         assert answer.text == "It returns 42. [1]"
         assert answer.sources == (hit,)
+
+
+def test_api_repository_lifecycle(test_engine, monkeypatch, tmp_path):
+    url = f"https://github.com/example/{uuid.uuid4().hex}"
+    source = tmp_path / "demo.py"
+    source.write_text("def before(): return 17")
+    monkeypatch.setattr(pipeline, "clone_repository", Mock(return_value=str(tmp_path)))
+    embedder = Mock(max_sequence_length=512)
+    embedder.model.tokenizer.return_value = {"input_ids": [1, 2]}
+    embedder.embed_documents.return_value = [_embedding()]
+    embedder.embed_query.return_value = _embedding()
+    chat = Mock()
+    chat.invoke.return_value.content = '{"claims":[{"text":"43","sources":[1]}]}'
+    monkeypatch.setattr("backend.answer.get_llm", lambda: chat)
+    with test_engine.connect() as connection:
+        connection.begin()
+        factory = sessionmaker(connection, join_transaction_mode="create_savepoint")
+        with TestClient(create_app(factory, embedder=embedder)) as client:
+            assert client.get("/health").status_code == 200
+            data = {"repository_url": url + ".GIT/"}
+            response = client.post("/repositories", json=data)
+            assert response.status_code == 201
+            result = response.json()
+            assert result["repository_url"] == url
+            assert result["chunks_indexed"] == 1
+            repo_id = result["repository_id"]
+            base = f"/repositories/{repo_id}"
+            duplicate = client.post("/repositories", json={"repository_url": url})
+            assert duplicate.status_code == 409
+            assert client.get(base).json()["url"] == url
+            assert client.get("/repositories").status_code == 200
+            source.write_text("def after(): return 43")
+            assert client.post(base + "/refresh").json()["repository_id"] == repo_id
+            source.write_text("import sys")
+            assert client.post(base + "/refresh").status_code == 422
+            hits = client.post(base + "/search", json={"query": "after"}).json()
+            assert [hit["name"] for hit in hits] == ["after"]
+            assert "embedding" not in hits[0]
+            answer = client.post(base + "/ask", json={"question": "after"}).json()
+            assert answer == {"text": "43 [1]", "sources": hits}
+            assert client.delete(base).status_code == 204
+            assert client.get(base).status_code == 404
+            assert client.delete(base).status_code == 404
+            assert client.post(base + "/ask", json={"question": "x"}).status_code == 404
+            chat.invoke.assert_called_once()
+        assert connection.scalar(
+            select(CodeChunk.id).where(CodeChunk.repository_id == uuid.UUID(repo_id))
+        ) is None
 
 
 def test_database_connectivity(test_engine):
@@ -658,6 +710,40 @@ def test_hybrid_retrieval_fuses_keyword_and_vector_results(test_session):
     assert hybrid[0][0].chunk_id in {"keyword-hit", "vector-hit"}
     assert len({chunk.id for chunk, _ in hybrid}) == len(hybrid)
     assert len(hybrid) == 3
+
+
+def test_refresh_cannot_change_snapshot_between_rankings(
+    test_engine, test_session, monkeypatch
+):
+    url = _unique_url("concurrent")
+
+    def store(session, name):
+        store_repository_chunks(
+            session, url, "demo", [_chunk(name, f"def {name}(): pass")], [_embedding()]
+        )
+
+    store(test_session, "before")
+    test_session.commit()
+    vector_search = retrieval.search_code_chunks
+
+    def attempt_refresh(*args, **kwargs):
+        with Session(test_engine) as writer:
+            writer.execute(text("SET LOCAL lock_timeout = '200ms'"))
+            with pytest.raises(OperationalError) as error:
+                store(writer, "after")
+            assert error.value.orig.sqlstate == "55P03"
+        return vector_search(*args, **kwargs)
+
+    monkeypatch.setattr(retrieval, "search_code_chunks", attempt_refresh)
+    hits = search_hybrid_code_chunks(
+        test_session, "before", _embedding(), repository_url=url
+    )
+    assert [chunk.chunk_id for chunk, _ in hits] == ["before"]
+    test_session.rollback()
+    with Session(test_engine) as writer:
+        writer.execute(text("SET LOCAL lock_timeout = '1s'"))
+        store(writer, "after")
+        writer.commit()
 
 
 def test_hybrid_retrieval_respects_repository_filter(test_session):

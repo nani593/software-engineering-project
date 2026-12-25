@@ -1,6 +1,9 @@
 """Repository-scoped search for evaluation, answer generation and API callers."""
 
+import re
+from collections import Counter
 from dataclasses import dataclass
+from urllib.parse import quote
 from uuid import UUID
 
 from sqlalchemy.orm import sessionmaker
@@ -22,6 +25,35 @@ class SearchHit:
     chunk_type: str
     content: str
     score: float
+    source_url: str | None = None
+
+
+def _rank_candidates(results, query: str, top_k: int):
+    """Apply bounded rank penalties, preserving raw fusion scores."""
+    test_query = re.search(
+        r"\b(?:tests?|testing|pytest|fixtures?|coverage)\b|\btest_", query, re.I
+    )
+    if test_query:
+        return results[:top_k]
+
+    ranked = []
+    counts = Counter()
+    for rank, (chunk, score) in enumerate(results):
+        path = chunk.file_path.lower().replace("\\", "/")
+        *directories, filename = path.split("/")
+        is_test = (
+            any(part in {"test", "tests"} for part in directories)
+            or filename.startswith("test_")
+            or filename.endswith("_test.py")
+            or filename == "conftest.py"
+        )
+        symbol = (path, chunk.parent_name, chunk.name)
+        counts[symbol] += 1
+        # Keep complementary pieces of a split method, then favor other symbols.
+        penalty = (5 if is_test else 0) + (3 if counts[symbol] > 2 else 0)
+        ranked.append((rank + penalty, chunk, score))
+    ranked.sort(key=lambda item: item[0])
+    return [(chunk, score) for _, chunk, score in ranked[:top_k]]
 
 
 def search_repository(
@@ -37,10 +69,15 @@ def search_repository(
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
         raise ValueError("top_k must be a positive integer.")
     vector = embedder.embed_query(query)
+    pool_size = top_k + 8
     with session_factory() as session:
         results = search_hybrid_code_chunks(
-            session, query, vector, repository_url=url,
-            top_k=top_k, candidate_k=max(20, top_k),
+            session,
+            query,
+            vector,
+            repository_url=url,
+            top_k=pool_size,
+            candidate_k=max(20, pool_size),
         )
         return [
             SearchHit(
@@ -54,6 +91,10 @@ def search_repository(
                 chunk_type=chunk.chunk_type,
                 content=chunk.content,
                 score=score,
+                source_url=(
+                    f"{url}/blob/HEAD/{quote(chunk.file_path)}"
+                    f"#L{chunk.start_line}-L{chunk.end_line}"
+                ),
             )
-            for chunk, score in results
+            for chunk, score in _rank_candidates(results, query, top_k)
         ]
