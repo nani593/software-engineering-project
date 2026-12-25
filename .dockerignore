@@ -1,0 +1,10 @@
+**
+!alembic.ini
+!backend/**/*.py
+!backend/storage/migrations/script.py.mako
+backend/**/test_*.py
+backend/conftest.py
+!frontend/index.html
+!frontend/public/**
+!docker/requirements.txt
+!docker/smoke.py

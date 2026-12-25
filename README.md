@@ -5,7 +5,58 @@ retrieval-augmented question answering. The backend includes repository
 loading, file filtering, parsing, chunking, embeddings, PostgreSQL/pgvector
 storage, vector and PostgreSQL full-text retrieval, reciprocal-rank fusion (RRF), plus an optional Groq chat model.
 
-## Setup
+## Local deployment with Docker Compose
+
+Install Docker with Compose v2 or later and start the Docker engine. Run these
+commands from the repository root. The app includes Python 3.12, Git, the CPU
+build of PyTorch and the browser workspace. No host Python installation is
+needed for this deployment.
+
+1. If you do not already have a `.env`, copy `.env.example` to `.env`.
+   Set a unique `POSTGRES_PASSWORD` before the first start. For an existing
+   volume, use its current credentials. Changing the file alone does not
+   change the database password. Leave `GROQ_API_KEY` blank for local search
+   only. Set it to enable question answering.
+2. Run the following in PowerShell. The initial build downloads several
+   hundred MB of packages and may take several minutes.
+
+```powershell
+docker compose config --quiet
+docker compose up --build -d --wait
+docker compose ps
+docker compose exec -T app python docker/smoke.py
+```
+
+3. Open [Code Atlas](http://127.0.0.1:8000/) or the
+   [API documentation](http://127.0.0.1:8000/docs). Both published ports
+   bind to loopback. Set `APP_PORT` or `POSTGRES_PORT` if a host port is
+   occupied. The app connects to `postgres:5432` using the separate
+   PostgreSQL environment settings. The `DATABASE_URL` and `TEST_DATABASE_URL`
+   in your file are for host commands only.
+
+The app waits for the database health check, runs `alembic upgrade head`,
+then starts one Uvicorn worker. A failed migration prevents startup. Check
+`docker compose logs --tail 100 app postgres` if startup fails. Keep regular
+database backups before upgrades. The app runs as a non-root user. The build
+context excludes local credentials, cloned repositories and test fixtures.
+
+### Verify indexing and generation
+
+The default smoke check only reads the page, assets, health and repositories.
+To index or reuse the public PyPA sample and check hybrid retrieval, run
+`docker compose exec -T app python docker/smoke.py --sample`. This retains
+the sample index. First use needs internet access for GitHub and the BGE
+model download. The optional `--ask` flag also sends the sample question and
+retrieved code to Groq, consumes API quota and checks for source citations.
+The sample check expects PyPA's current `add_one` example.
+
+Run `docker compose down` to stop the stack. Named volumes preserve database
+rows and the model cache. Avoid `down -v` unless intentionally erasing both.
+After editing code or deployment settings rerun the build and startup command.
+This configuration is for trusted local use. It provides no public access
+controls or TLS.
+
+## Host Python setup
 
 1. Create and activate a Python virtual environment.
 2. Install dependencies with `pip install -r requirements.txt`.
