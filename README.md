@@ -208,10 +208,46 @@ message with no citations. Malformed responses and unknown source IDs raise
 errors. A valid reference confirms the excerpt was retrieved, but you should
 check the cited code to verify the claim.
 
+Use `--prompt-budget` to limit the combined system message and JSON payload.
+The default is 16,384 UTF-8 bytes, a conservative token upper bound for
+byte-level tokenizers. This excludes provider chat framing and generated
+output, so leave room for both when setting the budget. Whole excerpts are
+considered in rank order. An excerpt that cannot fit is skipped and later
+excerpts can still qualify. Each excerpt is serialized once. The calculation
+includes the question, JSON escaping, IDs and separators. Citation IDs always
+refer to the selected excerpts.
+
+Python callers can catch `ContextBudgetError` when a budget is invalid or
+cannot fit any evidence, `RepositoryScopeError` for mixed repositories, and
+`InvalidModelResponseError` for malformed claims or citations. All three
+subclass `ValueError`. Provider exceptions propagate to the caller.
+
+### Validate generation separately from retrieval
+
+With `GROQ_API_KEY` configured, run the optional live check from the project root.
+
+```powershell
+python -m backend.validate_answers
+```
+
+This sends two synthetic questions and two tiny synthetic functions to the
+configured Groq model. It requires no database or checkout and can consume API
+quota. The first case requires exactly `43` as the claim text with only the
+retry-limit function cited. The second asks for a timeout neither function defines and expects
+abstention. These checks cannot establish general factual accuracy.
+
+The command prints JSON with status and generation latency per case and exits
+nonzero on failure. An invalid response fails that case. A timeout, rate limit
+or other Groq API error stops the run after the client's configured retries.
+The normal pytest suite uses simulated provider responses.
+
 ### Evaluate hybrid search
 
 After indexing this repository, run the sample benchmark against its stored snapshot.
 The command uses the configured database and BGE model and prints JSON.
+The nine sample cases measure file relevance. Per-query `retrieval_ms` and
+`mean_retrieval_ms` include query embedding and search, excluding model loading
+and answer generation.
 
 ```powershell
 python -m backend.evaluation https://github.com/nani593/software-engineering-project configs/search_cases.json --top-k 5

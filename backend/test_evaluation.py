@@ -10,6 +10,9 @@ def test_evaluation_preserves_chunk_ranks_and_counts_each_file_once(monkeypatch)
     hits = [SimpleNamespace(file_path=p) for p in ["x.py", "a.py", "a.py"]]
     search = Mock(side_effect=[hits, [], hits])
     monkeypatch.setattr(evaluation, "search_repository", search)
+    monkeypatch.setattr(
+        evaluation, "perf_counter", Mock(side_effect=[0, 0.01, 1, 1.02, 2, 2.06])
+    )
     cases = [
         {"query": "partial", "expected_files": ["a.py", "b.py"]},
         {"query": "miss", "expected_files": ["x.py"]},
@@ -26,6 +29,10 @@ def test_evaluation_preserves_chunk_ranks_and_counts_each_file_once(monkeypatch)
     assert report["hit_rate"] == pytest.approx(2 / 3)
     assert report["mean_reciprocal_rank"] == 0.5
     assert report["mean_recall"] == 0.5
+    assert report["mean_retrieval_ms"] == pytest.approx(30)
+    assert [row["retrieval_ms"] for row in report["results"]] == pytest.approx(
+        [10, 20, 60]
+    )
     partial, miss, both = report["results"]
     assert partial["missing_files"] == ["b.py"]
     assert partial["first_relevant_rank"] == 2

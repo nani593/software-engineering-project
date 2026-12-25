@@ -3,10 +3,13 @@ from dataclasses import replace
 from unittest.mock import Mock
 from uuid import UUID
 
+import httpx
 import pytest
+from groq import APIError, RateLimitError
 
 from backend import answer
 from backend.search import SearchHit
+from backend.validate_answers import validate_answers
 
 
 def hit(name):
@@ -73,7 +76,7 @@ def test_model_can_abstain():
 def test_mixed_repositories_rejected_before_sending_excerpts():
     model = Mock()
     other = replace(hit("b"), repository_id=UUID(int=2))
-    with pytest.raises(ValueError, match="one repository"):
+    with pytest.raises(answer.RepositoryScopeError, match="one repository"):
         answer.generate_answer("why?", [hit("a"), other], llm=model)
     model.invoke.assert_not_called()
 
@@ -84,7 +87,7 @@ def test_invalid_sources_reject_whole_answer(sources):
     model.invoke.return_value.content = json.dumps(
         {"claims": [{"text": "Bad.", "sources": sources}]}
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(answer.InvalidModelResponseError):
         answer.generate_answer("why?", [hit("a")], llm=model)
 
 
@@ -102,7 +105,7 @@ def test_invalid_sources_reject_whole_answer(sources):
 def test_invalid_response(content):
     model = Mock()
     model.invoke.return_value.content = content
-    with pytest.raises(ValueError):
+    with pytest.raises(answer.InvalidModelResponseError):
         answer.generate_answer("why?", [hit("a")], llm=model)
 
 
@@ -127,3 +130,114 @@ def test_cli_prints_cited_locations(monkeypatch, capsys):
     answer.main()
     assert capsys.readouterr().out == "Reads items[0]. [1]\n[1] a.py:3-7\n"
     engine.dispose.assert_called_once()
+
+
+def test_prompt_budget_preserves_whole_excerpts_and_remaps_ids():
+    small = hit("small")
+    large = replace(hit("large"), content="界" * 600)
+    model = Mock()
+    model.invoke.return_value.content = '{"claims":[{"text":"OK","sources":[1]}]}'
+    result = answer.generate_answer(
+        "why?", [large, small], llm=model, prompt_budget=1500
+    )
+    assert result.sources == (small,)
+    system, human = model.invoke.call_args.args[0]
+    assert len((system[1] + human[1]).encode()) <= 1500
+    (excerpt,) = json.loads(human[1])["excerpts"]
+    assert excerpt["id"] == 1 and excerpt["content"] == small.content
+
+
+def test_budget_failure_skips_provider():
+    model = Mock()
+    with pytest.raises(answer.ContextBudgetError, match="cannot fit"):
+        answer.generate_answer("why?", [hit("a")], llm=model, prompt_budget=1)
+    model.invoke.assert_not_called()
+
+
+@pytest.mark.parametrize("budget", [0, -1, True, 1.5])
+def test_invalid_budget(budget):
+    with pytest.raises(answer.ContextBudgetError):
+        answer.generate_answer("why?", [hit("a")], llm=Mock(), prompt_budget=budget)
+
+
+def test_exact_budget_counts_utf8_escaping_separators_and_two_digit_ids():
+    question = 'Why "界"?\n'
+    hits = [replace(hit(str(i)), content='é\n"quoted"') for i in range(10)]
+    expected = json.dumps(
+        {
+            "question": question,
+            "excerpts": [
+                {
+                    "id": i,
+                    "path": h.file_path,
+                    "start_line": 3,
+                    "end_line": 7,
+                    "content": h.content,
+                }
+                for i, h in enumerate(hits, 1)
+            ],
+        },
+        ensure_ascii=False,
+    )
+    limit = len((answer.SYSTEM_PROMPT + expected).encode())
+    assert answer._pack_context(question, hits, limit) == (hits, expected)
+    selected, _ = answer._pack_context(question, hits, limit - 1)
+    assert selected == hits[:-1]
+
+
+@pytest.mark.parametrize(
+    "value,source,status",
+    [
+        (43, 2, "passed"),
+        (143, 2, "failed"),
+        (43, 1, "failed"),
+        (-43, 2, "failed"),
+        ("It does not return 43.", 2, "failed"),
+    ],
+)
+def test_validation_checks_source_and_answer(value, source, status):
+    model = Mock()
+    model.invoke.side_effect = [
+        Mock(
+            content=json.dumps({"claims": [{"text": str(value), "sources": [source]}]})
+        ),
+        Mock(content='{"claims":[]}'),
+    ]
+    rows = validate_answers(model)
+    assert [row["status"] for row in rows] == [status, "passed"]
+    assert all(row["generation_ms"] >= 0 for row in rows)
+
+
+def test_validation_rejects_abstention_and_unsupported_claim():
+    model = Mock()
+    model.invoke.side_effect = [
+        Mock(content='{"claims":[]}'),
+        Mock(content='{"claims":[{"text":"17 seconds","sources":[1]}]}'),
+    ]
+    assert [row["status"] for row in validate_answers(model)] == ["failed", "failed"]
+
+
+def test_validation_distinguishes_invalid_response_from_local_errors():
+    model = Mock()
+    model.invoke.side_effect = [Mock(content="invalid"), Mock(content='{"claims":[]}')]
+    rows = validate_answers(model)
+    assert [row["status"] for row in rows] == ["invalid_response", "passed"]
+    model.invoke.side_effect = answer.ContextBudgetError("too small")
+    with pytest.raises(answer.ContextBudgetError):
+        validate_answers(model)
+
+
+def test_validation_stops_after_provider_failure():
+    request = httpx.Request("POST", "https://example.com")
+    response = httpx.Response(429, request=request)
+    rate_limit = RateLimitError("limited", response=response, body=None)
+    api_error = APIError("unavailable", request, body=None)
+    for error, status in [
+        (rate_limit, "rate_limited"),
+        (TimeoutError(), "timeout"),
+        (api_error, "provider_error"),
+    ]:
+        model = Mock()
+        model.invoke.side_effect = error
+        assert [row["status"] for row in validate_answers(model)] == [status]
+        model.invoke.assert_called_once()

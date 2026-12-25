@@ -10,5 +10,29 @@
   {
     "query": "How does indexing replace a repository snapshot in the database?",
     "expected_files": ["backend/ingestion/pipeline.py", "backend/storage/repository.py"]
+  },
+  {
+    "query": "Where is the GitHub repository URL validated and normalized?",
+    "expected_files": ["backend/ingestion/github_loader.py"]
+  },
+  {
+    "query": "Which files and directories does discover_files ignore?",
+    "expected_files": ["backend/ingestion/file_filter.py"]
+  },
+  {
+    "query": "How does embed_query prepare a question for BGE?",
+    "expected_files": ["backend/ingestion/embedder.py"]
+  },
+  {
+    "query": "Where are SQLAlchemy sessions created?",
+    "expected_files": ["backend/storage/database.py"]
+  },
+  {
+    "query": "How does the parser extract Python code units?",
+    "expected_files": ["backend/ingestion/code_parser.py"]
+  },
+  {
+    "query": "Where is the Groq chat model configured?",
+    "expected_files": ["backend/core/llm.py"]
   }
 ]

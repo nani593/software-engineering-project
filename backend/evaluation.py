@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 from statistics import mean
+from time import perf_counter
 
 from sqlalchemy.orm import sessionmaker
 
@@ -42,6 +43,7 @@ def evaluate_repository(
     validate_cases(cases)
     results = []
     for case in cases:
+        started = perf_counter()
         hits = search_repository(
             repository_url,
             case["query"],
@@ -49,6 +51,7 @@ def evaluate_repository(
             embedder=embedder,
             top_k=top_k,
         )
+        elapsed_ms = (perf_counter() - started) * 1000
         paths = [hit.file_path for hit in hits]
         expected = set(case["expected_files"])
         missing = expected.difference(paths)
@@ -56,6 +59,7 @@ def evaluate_repository(
         results.append(
             {
                 "query": case["query"],
+                "retrieval_ms": elapsed_ms,
                 "retrieved_files": paths,
                 "missing_files": sorted(missing),
                 "first_relevant_rank": rank,
@@ -67,6 +71,7 @@ def evaluate_repository(
     return {
         "repository_url": repository_url,
         "top_k": top_k,
+        "mean_retrieval_ms": mean(row["retrieval_ms"] for row in results),
         "hit_rate": mean(rank is not None for rank in ranks),
         "mean_reciprocal_rank": mean(1 / rank if rank else 0 for rank in ranks),
         "mean_recall": mean(row["recall"] for row in results),
