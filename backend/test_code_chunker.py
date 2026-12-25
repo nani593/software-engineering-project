@@ -243,3 +243,22 @@ def test_tokenizer_and_limit_must_be_provided_together():
 
     with pytest.raises(ValueError, match="provided together"):
         create_code_chunks([unit], tokenizer=_CharacterTokenizer())
+
+
+def test_source_fallback_preserves_long_statements_and_class_line_numbers():
+    from backend.ingestion.code_chunker import _token_count
+
+    tokenizer = _CharacterTokenizer()
+    for kind, header in [("class", "class Data:"), ("function", "def data():")]:
+        source = header + "\n    value = '" + "abc " * 160 + "'\n    done = True"
+        unit = _unit(kind, "data", 11, 13, source)
+        chunks = create_code_chunks([unit], tokenizer, 24)
+        assert len(chunks) > 1
+        assert len({part["chunk_id"] for part in chunks}) == len(chunks)
+        assert "".join(part["content"] for part in chunks) == source
+        line = 11
+        for part in chunks:
+            assert _token_count(part, tokenizer) <= 24
+            assert part["start_line"] == line
+            assert part["end_line"] == line + part["content"].rstrip("\n").count("\n")
+            line += part["content"].count("\n")

@@ -109,7 +109,10 @@ def reciprocal_rank_fusion(
 
     ordered_ids = sorted(
         scores,
-        key=lambda identity: (-scores[identity], str(identity)),
+        # Database UUIDs change on refresh. Prefer the stable source location.
+        key=lambda identity: (
+            -scores[identity], chunks[identity].chunk_id, str(identity)
+        ),
     )
     return [
         (chunks[identity], scores[identity])

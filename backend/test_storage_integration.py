@@ -6,6 +6,7 @@ name contains "test". Run them only with --run-integration.
 
 import os
 import uuid
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -13,8 +14,10 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, delete, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from backend.ingestion import pipeline
+from backend.search import search_repository
 from backend.storage.models import CodeChunk, Repository
 from backend.storage.repository import store_repository_chunks
 from backend.storage.retrieval import (
@@ -123,6 +126,39 @@ def _chunk(
         "end_line": end_line,
         "content": content,
     }
+
+
+def test_index_refresh_and_search(test_engine, monkeypatch, tmp_path):
+    # Bind every session to one outer transaction so even committed test URLs
+    # disappear when the connection closes.
+    url = f"https://github.com/example/{uuid.uuid4().hex}"
+    source = tmp_path / "api.py"
+    monkeypatch.setattr(pipeline, "clone_repository", Mock(return_value=str(tmp_path)))
+    embedder = Mock(max_sequence_length=512)
+    embedder.model.tokenizer.return_value = {"input_ids": [1, 2]}
+    embedder.embed_documents.return_value = [_embedding()]
+    embedder.embed_query.return_value = _embedding()
+    with test_engine.connect() as connection:
+        connection.begin()
+        factory = sessionmaker(connection, join_transaction_mode="create_savepoint")
+        source.write_text("def old_name(): return 1")
+        first = pipeline.index_repository(url, factory, embedder=embedder)
+        pipeline.index_repository(url + "-other", factory, embedder=embedder)
+        source.write_text("def redirect_target():\n    return 42")
+        refreshed = pipeline.index_repository(url + ".git", factory, embedder=embedder)
+        assert first.repository_id == refreshed.repository_id
+        hits = search_repository(
+            url.replace("example", "Example") + ".git/",
+            "redirect_target", factory, embedder=embedder,
+        )
+        assert len(hits) == 1
+        hit = hits[0]
+        assert hit.repository_id == first.repository_id
+        assert hit.name == "redirect_target"
+        assert hit.file_path == "api.py"
+        assert (hit.start_line, hit.end_line) == (1, 2)
+        assert hit.score == pytest.approx(2 / 61)
+        assert "return 42" in hit.content
 
 
 def test_database_connectivity(test_engine):

@@ -3,6 +3,8 @@ from typing import Optional
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
+from backend.ingestion.code_chunker import format_embedding_document
+
 DEFAULT_MODEL_NAME = "BAAI/bge-small-en-v1.5"
 BGE_QUERY_INSTRUCTION = (
     "Represent this sentence for searching relevant passages: "
@@ -61,15 +63,7 @@ class CodeEmbedder:
                     f"Code chunk field '{field}' must be a string or None."
                 )
 
-        return f"""
-Code type: {chunk['type']}
-Function/Class name: {chunk.get('name')}
-Parent: {chunk.get('parent_name')}
-File: {chunk['file_path']}
-
-Source code:
-{chunk['content']}
-"""
+        return format_embedding_document(chunk)
 
     def _validate_sequence_length(self, text: str, label: str) -> None:
         tokenized = self.model.tokenizer(

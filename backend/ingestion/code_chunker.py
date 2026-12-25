@@ -103,7 +103,8 @@ def _get_class_context(unit: dict, code_units: list[dict]) -> str | None:
     return context or None
 
 
-def _prepared_chunk_text(chunk: dict) -> str:
+def format_embedding_document(chunk: dict) -> str:
+    """Use identical metadata during token budgeting and embedding."""
     return (
         f"\nCode type: {chunk['type']}\n"
         f"Function/Class name: {chunk.get('name')}\n"
@@ -115,11 +116,50 @@ def _prepared_chunk_text(chunk: dict) -> str:
 
 def _token_count(chunk: dict, tokenizer) -> int:
     encoded = tokenizer(
-        _prepared_chunk_text(chunk),
+        format_embedding_document(chunk),
         add_special_tokens=True,
         truncation=False,
     )
     return len(encoded["input_ids"])
+
+
+class _NeedsSourceSplit(ValueError):
+    """A complete statement cannot fit into one embedding."""
+
+
+def _split_source(chunk: dict, tokenizer, limit: int) -> list[dict]:
+    """Bisect contiguous source, preferring newlines, without dropping text."""
+    parts = []
+
+    def split(text: str, line: int) -> None:
+        end = line + text.rstrip("\n").count("\n")
+        part = {
+            **chunk,
+            "content": text,
+            "start_line": line,
+            "end_line": end,
+            "chunk_id": f"{chunk['chunk_id']}:part{len(parts) + 1}",
+        }
+        if _token_count(part, tokenizer) <= limit:
+            parts.append(part)
+            return
+        # Keep at least one non-whitespace character on each side.
+        lower = len(text) - len(text.lstrip()) + 1
+        upper = len(text.rstrip()) - 1
+        if lower > upper:
+            raise ValueError(f"Token budget too small for {chunk['chunk_id']}")
+        middle = (lower + upper) // 2
+        # Prefer a nearby line boundary. A long literal may occupy a single line.
+        cut = (
+            text.rfind("\n", (lower + middle) // 2, middle) + 1
+            or text.find("\n", middle, (middle + upper) // 2) + 1
+            or middle
+        )
+        split(text[:cut], line)
+        split(text[cut:], line + text[:cut].count("\n"))
+
+    split(chunk["content"], chunk["start_line"])
+    return parts
 
 
 def _split_oversized_function(
@@ -131,7 +171,7 @@ def _split_oversized_function(
     try:
         module = ast.parse(chunk["content"])
     except SyntaxError as exc:
-        raise ValueError(
+        raise _NeedsSourceSplit(
             f"Cannot safely split oversized chunk '{chunk['chunk_id']}': "
             "its source could not be parsed."
         ) from exc
@@ -142,7 +182,7 @@ def _split_oversized_function(
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     ]
     if not definitions or not definitions[0].body:
-        raise ValueError(
+        raise _NeedsSourceSplit(
             f"Oversized chunk '{chunk['chunk_id']}' has no splittable "
             "function body."
         )
@@ -197,7 +237,7 @@ def _split_oversized_function(
             group_end = statement_end
 
         if _token_count(single_statement, tokenizer) > max_sequence_length:
-            raise ValueError(
+            raise _NeedsSourceSplit(
                 f"Statement in oversized chunk '{chunk['chunk_id']}' "
                 "exceeds the model token limit by itself; a safe "
                 "statement-level split is not available."
@@ -207,7 +247,7 @@ def _split_oversized_function(
         parts.append(make_part(group_start, group_end))
 
     if len(parts) < 2:
-        raise ValueError(
+        raise _NeedsSourceSplit(
             f"Could not split oversized chunk '{chunk['chunk_id']}' "
             "into smaller chunks."
         )
@@ -271,18 +311,19 @@ def create_code_chunks(
             tokenizer is not None
             and _token_count(chunk, tokenizer) > max_sequence_length
         ):
-            if unit_type not in {"function", "method", "nested_function"}:
-                raise ValueError(
-                    f"Oversized {unit_type} chunk '{chunk['chunk_id']}' "
-                    "cannot currently be split safely."
-                )
-            chunks.extend(
-                _split_oversized_function(
-                    chunk,
-                    tokenizer,
-                    max_sequence_length,
-                )
-            )
+            if unit_type in {"function", "method", "nested_function"}:
+                try:
+                    parts = _split_oversized_function(
+                        chunk, tokenizer, max_sequence_length
+                    )
+                except _NeedsSourceSplit:
+                    pass
+                else:
+                    chunks.extend(parts)
+                    continue
+            # Class context omits methods. Use original lines for accurate spans.
+            source = {**chunk, "content": unit["content"]}
+            chunks.extend(_split_source(source, tokenizer, max_sequence_length))
         else:
             chunks.append(chunk)
 

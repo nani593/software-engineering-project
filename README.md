@@ -57,9 +57,37 @@ starts. This keeps the transaction short. If writing the new chunks fails,
 rollback restores the previous snapshot. An empty result is rejected to avoid
 erasing a useful index. A successful refresh replaces the entire snapshot.
 
-Use the printed lowercase URL without a trailing slash or `.git` for
-repository-scoped search. Storage matches URLs exactly, so older rows stored
-under other spellings remain separate.
+Both indexing and `search_repository` normalize GitHub URLs to lowercase and
+remove a trailing slash and `.git`. Older rows stored under other spellings
+remain separate because the underlying storage functions use exact matches.
+
+### Search an indexed repository
+
+Reuse the same embedding model for indexing and queries. The returned hits
+contain source text and line numbers and remain usable after the session closes.
+
+```python
+from backend.ingestion.embedder import CodeEmbedder
+from backend.search import search_repository
+from backend.storage.database import create_database_engine, create_session_factory
+
+embedder = CodeEmbedder()
+engine = create_database_engine()
+try:
+    hits = search_repository(
+        "https://github.com/psf/requests",
+        "resolve_redirects",
+        create_session_factory(engine),
+        embedder=embedder,
+    )
+    for hit in hits:
+        print(hit.file_path, hit.start_line, hit.end_line, hit.name, hit.score)
+finally:
+    engine.dispose()
+```
+
+Scores reflect reciprocal rank fusion. They are useful for ordering results
+within a query and should not be interpreted as confidence probabilities.
 
 ### PostgreSQL Integration Testing
 
@@ -147,9 +175,11 @@ chunks = create_code_chunks(
 embeddings = embedder.embed_documents(chunks)
 ```
 
-If a single statement is itself too large to fit, chunking raises a clear
-error rather than truncating source code. Oversized class-context chunks are
-also rejected rather than silently truncated.
+When statement splitting fails or class context is too long, the chunker
+splits the original source into contiguous excerpts, preferring line breaks.
+Very long lines may span several excerpts. Each has a distinct chunk ID, even
+when line ranges overlap. Class excerpts may include separately indexed methods.
+If metadata leaves insufficient room for source, indexing fails before writing.
 
 ## Retrieval scope
 

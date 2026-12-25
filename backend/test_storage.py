@@ -85,6 +85,13 @@ def test_rrf_handles_empty_rankings():
     assert reciprocal_rank_fusion([[], []]) == []
 
 
+def test_equal_scores_use_source_location_before_random_database_id():
+    a = SimpleNamespace(id=uuid.UUID(int=2), chunk_id="a.py:1-2")
+    b = SimpleNamespace(id=uuid.UUID(int=1), chunk_id="b.py:1-2")
+    hits = reciprocal_rank_fusion([[(b, 1)], [(a, 1)]])
+    assert [chunk for chunk, _ in hits] == [a, b]
+
+
 @pytest.mark.parametrize("rrf_k", [0, -1, True, 1.5])
 def test_rrf_rejects_invalid_constant(rrf_k):
     with pytest.raises(ValueError, match="rrf_k"):
