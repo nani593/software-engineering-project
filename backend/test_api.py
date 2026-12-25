@@ -12,6 +12,27 @@ from backend import api
 URL = "https://github.com/example/demo"
 
 
+def test_workspace_serves_only_public_assets(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    factory = Mock()
+    with TestClient(api.create_app(factory)) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert "Code Atlas" in page.text
+        assert "default-src 'self'" in page.headers["content-security-policy"]
+        for asset in ("style.css", "client.js", "app.js", "atlas.svg"):
+            assert f"/ui/{asset}" in page.text
+            assert client.get(f"/ui/{asset}").status_code == 200
+        for path in (
+            "/ui/index.html",
+            "/ui/.env",
+            "/ui/%2e%2e/backend/api.py",
+            "/backend/api.py",
+        ):
+            assert client.get(path).status_code == 404
+    factory.assert_not_called()
+
+
 def test_health_docs_and_engine_lifecycle(monkeypatch):
     engine = Mock()
     factory = MagicMock()

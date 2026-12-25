@@ -89,7 +89,7 @@ finally:
 Scores reflect reciprocal rank fusion. They are useful for ordering results
 within a query and should not be interpreted as confidence probabilities.
 
-### Local FastAPI server
+### Code Atlas web workspace and local FastAPI server
 
 With the virtual environment active and PostgreSQL migrated, start one worker
 from the project root.
@@ -98,7 +98,35 @@ from the project root.
 python -m uvicorn backend.api:app --host 127.0.0.1 --port 8000
 ```
 
-Open [interactive API docs](http://127.0.0.1:8000/docs) or
+Open [Code Atlas](http://127.0.0.1:8000/) in your browser. FastAPI serves
+the page from `frontend/index.html` and assets from `frontend/public`. The UI
+uses relative API URLs and needs no separate build or server.
+
+1. Select an indexed repository or use **Add repository** with a public
+   GitHub URL. The first run can take several minutes. **Stop waiting**
+   aborts the browser request only. The server may still complete the change.
+   Check the repository list before retrying.
+2. Choose **Search code** for local search or **Ask Atlas** for cited
+   answers using Groq. Enter submits, and Shift+Enter inserts a line break.
+3. Click a numbered citation to expand the indexed excerpt. GitHub links
+   open the current default branch and can differ from the indexed snapshot.
+4. Refresh to replace an index or remove it locally. Both require confirmation.
+
+The page holds a draft and up to 20 exchanges per repository per mode in
+memory. Each question is independent. Reloading the page clears this state.
+Refreshing or removing an index here clears the affected repository's state.
+Timeouts are 15 seconds for reads and removal, 90 seconds for search,
+4 minutes for answers and 15 minutes for indexing. Use a current browser
+supporting AbortSignal.any and AbortSignal.timeout.
+
+Run `python -m pytest backend/test_frontend.py -q` for the desktop and narrow
+layout regression checks. They run headless Chrome, Chromium or Edge with
+temporary profiles, the workspace assets and simulated API responses on
+loopback. They skip when no supported browser is installed. Run
+`python -m pytest --run-integration -q` with the dedicated test database
+configured to include the PostgreSQL and browser checks together.
+
+For API development, open [interactive API docs](http://127.0.0.1:8000/docs) or
 [the OpenAPI schema](http://127.0.0.1:8000/openapi.json). The server has
 no authentication. Keep it on loopback and use a trusted local environment.
 Anyone with access can read indexed source, refresh or delete indexes, and

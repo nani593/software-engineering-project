@@ -2,11 +2,13 @@
 
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
+from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from groq import APIError, APITimeoutError, RateLimitError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select, text
@@ -133,6 +135,21 @@ def create_app(
                 engine.dispose()
 
     api = FastAPI(title="Repository Code Assistant", lifespan=lifespan)
+    public = Path(__file__).resolve().parents[1] / "frontend" / "public"
+    api.mount("/ui", StaticFiles(directory=public), name="ui")
+
+    @api.get("/", include_in_schema=False)
+    def workspace():
+        return FileResponse(
+            public.parent / "index.html",
+            headers={
+                "Content-Security-Policy": (
+                    "default-src 'self'; object-src 'none'; base-uri 'none'; "
+                    "frame-ancestors 'none'; form-action 'self'"
+                ),
+                "Cache-Control": "no-cache",
+            },
+        )
 
     # Keep SQL, Git diagnostics and provider payloads out of HTTP responses.
     def error_handler(status: int, detail: str):
