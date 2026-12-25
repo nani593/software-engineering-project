@@ -16,6 +16,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from backend.evaluation import evaluate_repository
 from backend.ingestion import pipeline
 from backend.search import search_repository
 from backend.storage.models import CodeChunk, Repository
@@ -159,6 +160,16 @@ def test_index_refresh_and_search(test_engine, monkeypatch, tmp_path):
         assert (hit.start_line, hit.end_line) == (1, 2)
         assert hit.score == pytest.approx(2 / 61)
         assert "return 42" in hit.content
+
+        report = evaluate_repository(
+            url,
+            [{"query": "redirect_target", "expected_files": ["api.py", "absent.py"]}],
+            factory,
+            embedder=embedder,
+        )
+        assert report["results"][0]["retrieved_files"] == ["api.py"]
+        assert report["mean_reciprocal_rank"] == 1
+        assert report["mean_recall"] == 0.5
 
 
 def test_database_connectivity(test_engine):

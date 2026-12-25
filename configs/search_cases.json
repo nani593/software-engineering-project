@@ -1,0 +1,14 @@
+[
+  {
+    "query": "How are keyword and vector search ranks combined?",
+    "expected_files": ["backend/storage/retrieval.py"]
+  },
+  {
+    "query": "Where are oversized Python functions split into smaller excerpts?",
+    "expected_files": ["backend/ingestion/code_chunker.py"]
+  },
+  {
+    "query": "How does indexing replace a repository snapshot in the database?",
+    "expected_files": ["backend/ingestion/pipeline.py", "backend/storage/repository.py"]
+  }
+]

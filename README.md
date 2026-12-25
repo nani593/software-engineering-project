@@ -183,7 +183,26 @@ If metadata leaves insufficient room for source, indexing fails before writing.
 
 ## Retrieval scope
 
-The retrieval layer supports vector cosine similarity, PostgreSQL full-text keyword retrieval, and hybrid candidate fusion with reciprocal-rank fusion (RRF). PostgreSQL `ts_rank_cd` is a native full-text ranking function, not BM25. Learned reranking and retrieval-quality benchmarking remain future work.
+The retrieval layer supports vector cosine similarity, PostgreSQL full-text keyword retrieval, and hybrid candidate fusion with reciprocal-rank fusion (RRF). PostgreSQL `ts_rank_cd` is a native full-text ranking function, not BM25. Learned reranking remains future work.
+
+### Evaluate hybrid search
+
+After indexing this repository, run the sample benchmark against its stored snapshot.
+The command uses the configured database and BGE model and prints JSON.
+
+```powershell
+python -m backend.evaluation https://github.com/nani593/software-engineering-project configs/search_cases.json --top-k 5
+```
+
+For another indexed repository, change the URL and supply a JSON array of
+queries with expected repository-relative file paths using forward slashes.
+Each query has equal weight. Within the first K chunks, hit rate measures
+how often any expected file appears. Mean reciprocal rank averages the
+inverse rank of the first match, counting misses as zero. Mean recall
+averages the fraction of distinct expected files found per query.
+Repeated chunks occupy ranking positions but count once toward recall.
+An unindexed URL yields all misses. Keep the snapshot and cases fixed when
+comparing search changes.
 
 The repository loader clones public GitHub HTTPS repositories into
 `data/repositories/`. Do not commit credentials, cloned repositories, or

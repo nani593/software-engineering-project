@@ -1,0 +1,62 @@
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+
+import pytest
+
+from backend import evaluation
+
+
+def test_evaluation_preserves_chunk_ranks_and_counts_each_file_once(monkeypatch):
+    hits = [SimpleNamespace(file_path=p) for p in ["x.py", "a.py", "a.py"]]
+    search = Mock(side_effect=[hits, [], hits])
+    monkeypatch.setattr(evaluation, "search_repository", search)
+    cases = [
+        {"query": "partial", "expected_files": ["a.py", "b.py"]},
+        {"query": "miss", "expected_files": ["x.py"]},
+        {"query": "both", "expected_files": ["x.py", "a.py"]},
+    ]
+    factory, embedder = Mock(), Mock()
+    report = evaluation.evaluate_repository(
+        "url", cases, factory, embedder=embedder, top_k=3
+    )
+    assert search.call_args_list == [
+        call("url", case["query"], factory, embedder=embedder, top_k=3)
+        for case in cases
+    ]
+    assert report["hit_rate"] == pytest.approx(2 / 3)
+    assert report["mean_reciprocal_rank"] == 0.5
+    assert report["mean_recall"] == 0.5
+    partial, miss, both = report["results"]
+    assert partial["missing_files"] == ["b.py"]
+    assert partial["first_relevant_rank"] == 2
+    assert miss["first_relevant_rank"] is None
+    assert both["recall"] == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [],
+        {},
+        [None],
+        [{"query": "q"}],
+        [{"query": " ", "expected_files": ["a"]}],
+        *[{"query": "q", "expected_files": value} for value in ([], "a", [1], [" "])],
+    ],
+)
+def test_invalid_cases(bad):
+    with pytest.raises(ValueError):
+        evaluation.validate_cases(bad)
+
+
+def test_cli_rejects_invalid_url_before_loading_model(monkeypatch, capsys, tmp_path):
+    cases = tmp_path / "cases.json"
+    cases.write_text('[{"query":"q","expected_files":["a.py"]}]', encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["evaluation", "invalid", str(cases)])
+    model = Mock()
+    monkeypatch.setattr(evaluation, "CodeEmbedder", model)
+    with pytest.raises(SystemExit) as error:
+        evaluation.main()
+    assert error.value.code == 2
+    assert "Invalid GitHub repository URL" in capsys.readouterr().err
+    model.assert_not_called()
