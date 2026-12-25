@@ -185,6 +185,29 @@ If metadata leaves insufficient room for source, indexing fails before writing.
 
 The retrieval layer supports vector cosine similarity, PostgreSQL full-text keyword retrieval, and hybrid candidate fusion with reciprocal-rank fusion (RRF). PostgreSQL `ts_rank_cd` is a native full-text ranking function, not BM25. Learned reranking remains future work.
 
+### Ask a question with source citations
+
+After database setup, index a public Python repository once. If it is already
+indexed, skip the first command. Indexing replaces the stored snapshot.
+
+```powershell
+python -m backend.ingestion.pipeline https://github.com/nani593/software-engineering-project
+python -m backend.answer https://github.com/nani593/software-engineering-project "How are keyword and vector rankings combined?" --top-k 5
+```
+
+Set `GROQ_API_KEY` in your local `.env` before asking questions. The answer
+command sends the question and retrieved excerpts, including paths and line
+ranges, to Groq. If overriding `GROQ_MODEL`, choose a model supporting JSON
+object responses. Empty retrieval skips the model call.
+
+Each claim has numbered references such as `[1]`. The source list maps these
+numbers to `path:start_line-end_line` in the indexed snapshot. The Python
+function `backend.answer.answer_repository` returns the answer text and a
+tuple of cited search hits in citation order. Missing evidence produces a
+message with no citations. Malformed responses and unknown source IDs raise
+errors. A valid reference confirms the excerpt was retrieved, but you should
+check the cited code to verify the claim.
+
 ### Evaluate hybrid search
 
 After indexing this repository, run the sample benchmark against its stored snapshot.

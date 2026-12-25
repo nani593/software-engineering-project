@@ -16,6 +16,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from backend.answer import answer_repository
 from backend.evaluation import evaluate_repository
 from backend.ingestion import pipeline
 from backend.search import search_repository
@@ -170,6 +171,16 @@ def test_index_refresh_and_search(test_engine, monkeypatch, tmp_path):
         assert report["results"][0]["retrieved_files"] == ["api.py"]
         assert report["mean_reciprocal_rank"] == 1
         assert report["mean_recall"] == 0.5
+
+        model = Mock()
+        model.invoke.return_value.content = (
+            '{"claims":[{"text":"It returns 42.","sources":[1]}]}'
+        )
+        answer = answer_repository(
+            url, "redirect_target", factory, embedder=embedder, llm=model
+        )
+        assert answer.text == "It returns 42. [1]"
+        assert answer.sources == (hit,)
 
 
 def test_database_connectivity(test_engine):
