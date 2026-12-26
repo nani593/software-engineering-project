@@ -100,6 +100,18 @@ ask or search JSON bodies. Without it, each root trace gets a new ID.
 Scored evaluation cases share a session per run. These IDs group traces
 only and do not add conversation memory or grant access.
 
+On first ask or search, browsers supporting `crypto.randomUUID()` store a
+random UUID v4 under `atlas.traceUserId` in local storage, even when trace
+export is disabled. It identifies a browser profile on one origin, so
+localhost ports 8000 and 18000 have separate IDs. Clearing chat history
+keeps the ID. Clear site data and reload to reset it. If storage is blocked,
+the ID lasts for the page only. Users sharing a profile share this ID.
+
+Ask and search also accept an optional JSON `user_id` (UUID v4). Reuse it
+across sessions for Langfuse user grouping. It is client-supplied telemetry,
+never proof of identity. Requests without an ID and automated evaluations
+remain unattributed.
+
 Traces use the `development` environment. Langfuse infers cost only when the
 model name and usage types match a configured price definition; add a project
 model price if `openai/gpt-oss-20b` is not recognized by the local instance.

@@ -58,6 +58,7 @@ class IndexRequest(RequestBody):
 class QueryRequest(RequestBody):
     top_k: int = Field(default=5, ge=1, le=50)
     session_id: UUID4 | None = Field(default=None, strict=False)
+    user_id: UUID4 | None = Field(default=None, strict=False)
 
 
 class SearchRequest(QueryRequest):
@@ -264,6 +265,7 @@ def create_app(
             as_type="chain",
             metadata={"top_k": body.top_k},
             session_id=body.session_id,
+            user_id=body.user_id,
         ):
             return retrieve(request, repository_id, body.query, body.top_k)
 
@@ -274,6 +276,7 @@ def create_app(
             as_type="chain",
             metadata={"top_k": body.top_k},
             session_id=body.session_id,
+            user_id=body.user_id,
         ) as span:
             hits = retrieve(request, repository_id, body.question, body.top_k)
             result = generate_answer(

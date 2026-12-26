@@ -275,8 +275,9 @@ def test_real_sdk_parent_child_and_sampling(monkeypatch, sampled):
     _enable(monkeypatch, client)
     try:
         session_id = UUID("11111111-1111-4111-8111-111111111111")
+        user_id = UUID("22222222-2222-4222-8222-222222222222")
         with observability.trace_span(
-            "root", as_type="chain", session_id=session_id
+            "root", as_type="chain", session_id=session_id, user_id=user_id
         ) as root:
             with observability.trace_span("child", as_type="retriever") as child:
                 assert root.trace_id == child.trace_id
@@ -289,6 +290,8 @@ def test_real_sdk_parent_child_and_sampling(monkeypatch, sampled):
             assert set(spans) == {"root", "child", "next"}
             for name in ("root", "child"):
                 assert spans[name].attributes["session.id"] == str(session_id)
+                assert spans[name].attributes["user.id"] == str(user_id)
+            assert "user.id" not in spans["next"].attributes
             assert UUID(spans["next"].attributes["session.id"]) != session_id
             assert spans["child"].parent.span_id == spans["root"].context.span_id
         else:

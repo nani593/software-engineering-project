@@ -5,6 +5,23 @@ let repos = [], current, mode = "ask", action, pending;
 const key = () => current.id + ":" + mode;
 const endpoint = () => "/repositories/" + current.id;
 
+function browserUserId() {
+  const storageKey = "atlas.traceUserId";
+  const fresh = crypto.randomUUID?.();
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved)) {
+      return saved;
+    }
+    if (fresh) localStorage.setItem(storageKey, fresh);
+  } catch {
+    // Storage may be blocked. Keep the ID for this page only.
+  }
+  return fresh;
+}
+
+let traceUserId;
+
 function element(tag, text, className) {
   const el = document.createElement(tag);
   if (text !== undefined) el.textContent = text;
@@ -288,7 +305,7 @@ $("composer").onsubmit = async event => {
   const history = histories.get(key()) || {rows: [], sessionId: crypto.randomUUID?.()};
   histories.set(key(), history);
   const body = {top_k: Number($("limit").value), [ask ? "question" : "query"]: query,
-    session_id: history.sessionId};
+    session_id: history.sessionId, user_id: traceUserId ??= browserUserId()};
   await run(ask ? "Looking up sources and preparing an answer…" : "Searching the index…", async () => {
     const data = await api(endpoint() + "/" + mode, mode, body, current.id);
     const row = {query, data};
