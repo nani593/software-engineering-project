@@ -13,10 +13,15 @@ build of PyTorch and the browser workspace. No host Python installation is
 needed for this deployment.
 
 1. If you do not already have a `.env`, copy `.env.example` to `.env`.
-   Set a unique `POSTGRES_PASSWORD` before the first start. For an existing
-   volume, use its current credentials. Changing the file alone does not
-   change the database password. Leave `GROQ_API_KEY` blank for local search
-   only. Set it to enable question answering.
+   Create `secrets/postgres_password` containing a unique database password
+   (without quotes or a trailing newline). Compose mounts this file as a secret
+   and the app entrypoint exports it as `PGPASSWORD` for the server and migrations.
+   Keep it out of version control. For host-side database commands, use the
+   same password in `POSTGRES_PASSWORD`, `DATABASE_URL` and
+   `TEST_DATABASE_URL` in `.env`. For an existing volume, keep its current
+   database password; changing the secret file alone does not change the
+   database password. Leave `GROQ_API_KEY` blank for local search only. Set it
+   to enable question answering.
 2. Run the following in PowerShell. The initial build downloads several
    hundred MB of packages and may take several minutes.
 
@@ -33,6 +38,11 @@ docker compose exec -T app python docker/smoke.py
    occupied. The app connects to `postgres:5432` using the separate
    PostgreSQL environment settings. The `DATABASE_URL` and `TEST_DATABASE_URL`
    in your file are for host commands only.
+
+Set `APP_CPUS` and `APP_MEMORY` (defaults `2.0` and `4G`) or
+`POSTGRES_CPUS` and `POSTGRES_MEMORY` (defaults `1.0` and `2G`) in
+`.env` to adjust container limits. Increase app memory for large indexing
+jobs if needed. Reapply changes with `docker compose up -d --wait`.
 
 The app waits for the database health check, runs `alembic upgrade head`,
 then starts one Uvicorn worker. A failed migration prevents startup. Check

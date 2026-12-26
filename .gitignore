@@ -7,8 +7,9 @@ venv/
 .pytest_cache/
 .ruff_cache/
 
-# Environment variables
+# Environment variables and local secrets
 .env
+secrets/
 .env.*
 !.env.example
 

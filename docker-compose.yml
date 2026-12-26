@@ -3,6 +3,19 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "${APP_CPUS:-2.0}"
+          memory: "${APP_MEMORY:-4G}"
+    secrets:
+      - postgres_password
     depends_on:
       postgres:
         condition: service_healthy
@@ -13,7 +26,6 @@ services:
       PGPORT: "5432"
       PGUSER: ${POSTGRES_USER:-postgres}
       PGDATABASE: ${POSTGRES_DB:-code_assistant}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
       LANGFUSE_TRACING_ENABLED: ${LANGFUSE_TRACING_ENABLED:-false}
@@ -37,10 +49,17 @@ services:
   postgres:
     image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "${POSTGRES_CPUS:-1.0}"
+          memory: "${POSTGRES_MEMORY:-2G}"
+    secrets:
+      - postgres_password
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-code_assistant}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -55,6 +74,10 @@ services:
 volumes:
   model_cache:
   postgres_data:
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
 
 networks:
   langfuse:
