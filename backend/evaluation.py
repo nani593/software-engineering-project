@@ -2,12 +2,15 @@
 
 import argparse
 import json
+from contextlib import nullcontext
+from math import ceil
 from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
 from sqlalchemy.orm import sessionmaker
 
+from backend.core.observability import flush_langfuse, score_trace, trace_span
 from backend.ingestion.embedder import CodeEmbedder
 from backend.ingestion.github_loader import normalize_repository_url
 from backend.search import search_repository
@@ -38,40 +41,62 @@ def evaluate_repository(
     *,
     embedder: CodeEmbedder,
     top_k: int = 5,
+    langfuse_scores: bool = False,
 ) -> dict:
     """Measure file coverage while preserving the original chunk ranks."""
     validate_cases(cases)
     results = []
-    for case in cases:
-        started = perf_counter()
-        hits = search_repository(
-            repository_url,
-            case["query"],
-            session_factory,
-            embedder=embedder,
-            top_k=top_k,
+    for case_id, case in enumerate(cases, 1):
+        context = (
+            trace_span(
+                "retrieval-evaluation-case",
+                metadata={"case_id": case_id, "top_k": top_k},
+                as_type="span",
+            )
+            if langfuse_scores
+            else nullcontext()
         )
-        elapsed_ms = (perf_counter() - started) * 1000
-        paths = [hit.file_path for hit in hits]
-        expected = set(case["expected_files"])
-        missing = expected.difference(paths)
-        rank = next((i for i, path in enumerate(paths, 1) if path in expected), None)
-        results.append(
-            {
-                "query": case["query"],
-                "retrieval_ms": elapsed_ms,
-                "retrieved_files": paths,
-                "missing_files": sorted(missing),
-                "first_relevant_rank": rank,
-                "recall": (len(expected) - len(missing)) / len(expected),
-            }
-        )
+        with context as observation:
+            started = perf_counter()
+            hits = search_repository(
+                repository_url,
+                case["query"],
+                session_factory,
+                embedder=embedder,
+                top_k=top_k,
+            )
+            elapsed_ms = (perf_counter() - started) * 1000
+            paths = [hit.file_path for hit in hits]
+            expected = set(case["expected_files"])
+            missing = expected.difference(paths)
+            rank = next(
+                (i for i, path in enumerate(paths, 1) if path in expected), None
+            )
+            recall = (len(expected) - len(missing)) / len(expected)
+            results.append(
+                {
+                    "query": case["query"],
+                    "retrieval_ms": elapsed_ms,
+                    "retrieved_files": paths,
+                    "missing_files": sorted(missing),
+                    "first_relevant_rank": rank,
+                    "recall": recall,
+                }
+            )
+            if langfuse_scores:
+                score_trace(observation, "retrieval-recall", recall)
+                score_trace(observation, "retrieval-hit", float(rank is not None))
+                score_trace(
+                    observation, "retrieval-reciprocal-rank", 1 / rank if rank else 0.0
+                )
 
     ranks = [row["first_relevant_rank"] for row in results]
+    latencies = sorted(row["retrieval_ms"] for row in results)
     return {
         "repository_url": repository_url,
         "top_k": top_k,
-        "mean_retrieval_ms": mean(row["retrieval_ms"] for row in results),
+        "mean_retrieval_ms": mean(latencies),
+        "p95_retrieval_ms": latencies[ceil(0.95 * len(latencies)) - 1],
         "hit_rate": mean(rank is not None for rank in ranks),
         "mean_reciprocal_rank": mean(1 / rank if rank else 0 for rank in ranks),
         "mean_recall": mean(row["recall"] for row in results),
@@ -84,7 +109,22 @@ def main() -> None:
     parser.add_argument("repository_url")
     parser.add_argument("cases", type=Path)
     parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument(
+        "--langfuse-scores",
+        action="store_true",
+        help="Attach deterministic scores to configured Langfuse traces.",
+    )
+    parser.add_argument("--min-recall", type=float)
+    parser.add_argument("--min-mrr", type=float)
+    parser.add_argument("--min-hit-rate", type=float)
     args = parser.parse_args()
+    thresholds = {
+        "mean_recall": args.min_recall,
+        "mean_reciprocal_rank": args.min_mrr,
+        "hit_rate": args.min_hit_rate,
+    }
+    if any(value is not None and not 0 <= value <= 1 for value in thresholds.values()):
+        parser.error("Metric thresholds must be between 0 and 1.")
     if args.top_k < 1:
         parser.error("--top-k must be positive")
     try:
@@ -102,10 +142,21 @@ def main() -> None:
             create_session_factory(engine),
             embedder=CodeEmbedder(),
             top_k=args.top_k,
+            langfuse_scores=args.langfuse_scores,
         )
         print(json.dumps(report, indent=2))
+        failed = [
+            metric
+            for metric, threshold in thresholds.items()
+            if threshold is not None and report[metric] < threshold
+        ]
+        if failed:
+            raise SystemExit("Retrieval regression: " + ", ".join(failed))
     finally:
-        engine.dispose()
+        try:
+            flush_langfuse()
+        finally:
+            engine.dispose()
 
 
 if __name__ == "__main__":

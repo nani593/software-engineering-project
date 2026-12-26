@@ -77,6 +77,87 @@ After editing code or deployment settings rerun the build and startup command.
 This configuration is for trusted local use. It provides no public access
 controls or TLS.
 
+### Optional Langfuse observability
+
+The RAG pipeline can emit metadata-only traces to Langfuse. Tracing is
+disabled by default. A question creates a root `rag-ask` chain, with a
+`retrieval` span containing query embedding, hybrid search and candidate
+ranking, and an `answer-flow` span containing context packing and generation.
+The root reports citation count and abstention; generations include the
+configured model, parameters, provider, prompt budget and token counts.
+Trace creation, updates, scores, ending and flushing are fail-open; SDK errors
+never replace a successful answer or the original application error. Questions,
+prompts, source excerpts, repository URLs and generated answers are not sent
+to Langfuse. This means trace-based review of prompt or answer content is
+intentionally unavailable; the LangChain callback is not used because it
+captures full inputs and outputs by default.
+
+Traces use the `development` environment. Langfuse infers cost only when the
+model name and usage types match a configured price definition; add a project
+model price if `openai/gpt-oss-20b` is not recognized by the local instance.
+
+### Evaluation with Langfuse scores
+
+With local project keys and tracing enabled, index a fixed snapshot of this
+repository and run the 32-case file-level retrieval benchmark:
+
+```powershell
+python -m backend.evaluation https://github.com/nani593/software-engineering-project configs/search_cases.json --top-k 5 --langfuse-scores
+```
+
+Each evaluation-case trace gets deterministic retrieval recall, hit and
+reciprocal-rank scores. Queries and source paths are not sent to Langfuse.
+Compare the printed JSON metrics against a saved baseline from the same
+snapshot and corpus. Use optional `--min-recall`, `--min-mrr` and
+`--min-hit-rate` thresholds once a baseline exists; failing a threshold
+returns a nonzero process exit suitable for CI. The report includes mean and
+p95 retrieval time. Do not treat RRF scores as probabilities or make quality
+claims from a single run.
+
+To test generation separately using eight synthetic cases (seven may call
+the configured model, consuming its quota), run:
+
+```powershell
+python -m backend.validate_answers --extended --langfuse-scores
+```
+
+The scores assess exact answer text, source identity and abstention, not
+semantic groundedness or human judgment. Provider outages and rate limits
+are reported separately from answer quality. Drop `--langfuse-scores` to
+avoid evaluation scores. Disable `LANGFUSE_TRACING_ENABLED` to disable all
+observability. Both commands flush buffered traces before exiting; no user
+queries, prompts or repository source are included in these scores.
+
+The local self-hosted deployment is a separate Compose stack. It runs Langfuse
+web and worker services with PostgreSQL, ClickHouse, MinIO and Redis. The
+official self-hosting guide recommends at least 16 GiB RAM. For local learning only, a lower memory allocation may start the stack, but
+concurrent workloads and startup spikes can trigger out-of-memory failures.
+Monitor `docker stats --no-stream` and keep Windows memory headroom.
+
+On that host, from the repository root:
+
+```powershell
+python docker/setup_langfuse.py
+docker compose up -d --wait
+docker compose -p langfuse -f docker/langfuse-compose.yml --env-file docker/.env.langfuse up -d
+```
+
+Open [Langfuse](http://127.0.0.1:3000), create an organization and project,
+then copy its public and secret project keys into the root `.env`. Set
+`LANGFUSE_TRACING_ENABLED=true`. For the host Python app, set
+`LANGFUSE_BASE_URL=http://localhost:3000`; the Docker app uses the internal
+Compose network URL by default. Recreate the app container after changing its
+environment. Never commit either local environment file.
+
+Stop the Langfuse services with:
+
+```powershell
+docker compose -p langfuse -f docker/langfuse-compose.yml --env-file docker/.env.langfuse down
+```
+
+This keeps trace data in named volumes. Add `-v` only when intentionally
+erasing Langfuse traces and local database data.
+
 ## Host Python setup
 
 1. Create and activate a Python virtual environment.
@@ -429,7 +510,7 @@ The normal pytest suite uses simulated provider responses.
 
 After indexing this repository, run the sample benchmark against its stored snapshot.
 The command uses the configured database and BGE model and prints JSON.
-The nine sample cases measure file relevance. Per-query `retrieval_ms` and
+The 32 cases measure file relevance. Per-query `retrieval_ms` and
 `mean_retrieval_ms` include query embedding and search, excluding model loading
 and answer generation.
 

@@ -309,3 +309,15 @@ def test_validation_stops_after_provider_failure():
         model.invoke.side_effect = error
         assert [row["status"] for row in validate_answers(model)] == [status]
         model.invoke.assert_called_once()
+
+
+def test_extended_cases_are_distinct_and_empty_retrieval_skips_provider(monkeypatch):
+    from backend import validate_answers as validation
+
+    cases = validation.build_cases(extended=True)
+    assert len(cases) == len({case.name for case in cases}) == 8
+    empty = next(case for case in cases if case.name == "missing_evidence")
+    monkeypatch.setattr(validation, "build_cases", lambda *_: [empty])
+    model = Mock()
+    assert validation.validate_answers(model, extended=True)[0]["status"] == "passed"
+    model.invoke.assert_not_called()

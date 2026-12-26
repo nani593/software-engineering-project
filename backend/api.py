@@ -23,6 +23,7 @@ from backend.answer import (
     generate_answer,
 )
 from backend.core.llm import MissingLLMConfiguration
+from backend.core.observability import flush_langfuse, trace_span, update_observation
 from backend.ingestion.embedder import CodeEmbedder
 from backend.ingestion.github_loader import CloneError, normalize_repository_url
 from backend.ingestion.pipeline import IndexResult, index_repository
@@ -131,8 +132,11 @@ def create_app(
                 "write_lock": Lock(),
             }
         finally:
-            if engine is not None:
-                engine.dispose()
+            try:
+                flush_langfuse()
+            finally:
+                if engine is not None:
+                    engine.dispose()
 
     api = FastAPI(title="Repository Code Assistant", lifespan=lifespan)
     public = Path(__file__).resolve().parents[1] / "frontend" / "public"
@@ -252,12 +256,26 @@ def create_app(
     def search(
         repository_id: UUID, body: SearchRequest, request: Request
     ) -> list[SearchHit]:
-        return retrieve(request, repository_id, body.query, body.top_k)
+        with trace_span("rag-search", as_type="chain", metadata={"top_k": body.top_k}):
+            return retrieve(request, repository_id, body.query, body.top_k)
 
     @api.post("/repositories/{repository_id}/ask")
     def ask(repository_id: UUID, body: AskRequest, request: Request) -> Answer:
-        hits = retrieve(request, repository_id, body.question, body.top_k)
-        return generate_answer(body.question, hits, prompt_budget=body.prompt_budget)
+        with trace_span(
+            "rag-ask", as_type="chain", metadata={"top_k": body.top_k}
+        ) as span:
+            hits = retrieve(request, repository_id, body.question, body.top_k)
+            result = generate_answer(
+                body.question, hits, prompt_budget=body.prompt_budget
+            )
+            update_observation(
+                span,
+                metadata={
+                    "citation_count": len(result.sources),
+                    "abstained": not result.sources,
+                },
+            )
+            return result
 
     return api
 
