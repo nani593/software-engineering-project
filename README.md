@@ -79,10 +79,14 @@ controls or TLS.
 
 ### Optional Langfuse observability
 
-Answer generation can emit metadata-only traces to Langfuse. Tracing is
-disabled by default. When enabled, traces include the configured model,
-model parameters, provider, feature, prompt budget, number of retrieved
-excerpts, latency and token counts when provided by the model. Questions,
+The RAG pipeline can emit metadata-only traces to Langfuse. Tracing is
+disabled by default. A question creates a root `rag-ask` chain, with a
+`retrieval` span containing query embedding, hybrid search and candidate
+ranking, and an `answer-flow` span containing context packing and generation.
+The root reports citation count and abstention; generations include the
+configured model, parameters, provider, prompt budget and token counts.
+Trace creation, updates, scores, ending and flushing are fail-open; SDK errors
+never replace a successful answer or the original application error. Questions,
 prompts, source excerpts, repository URLs and generated answers are not sent
 to Langfuse. This means trace-based review of prompt or answer content is
 intentionally unavailable; the LangChain callback is not used because it
@@ -92,11 +96,43 @@ Traces use the `development` environment. Langfuse infers cost only when the
 model name and usage types match a configured price definition; add a project
 model price if `openai/gpt-oss-20b` is not recognized by the local instance.
 
+### Evaluation with Langfuse scores
+
+With local project keys and tracing enabled, index a fixed snapshot of this
+repository and run the 32-case file-level retrieval benchmark:
+
+```powershell
+python -m backend.evaluation https://github.com/nani593/software-engineering-project configs/search_cases.json --top-k 5 --langfuse-scores
+```
+
+Each evaluation-case trace gets deterministic retrieval recall, hit and
+reciprocal-rank scores. Queries and source paths are not sent to Langfuse.
+Compare the printed JSON metrics against a saved baseline from the same
+snapshot and corpus. Use optional `--min-recall`, `--min-mrr` and
+`--min-hit-rate` thresholds once a baseline exists; failing a threshold
+returns a nonzero process exit suitable for CI. The report includes mean and
+p95 retrieval time. Do not treat RRF scores as probabilities or make quality
+claims from a single run.
+
+To test generation separately using eight synthetic cases (seven may call
+the configured model, consuming its quota), run:
+
+```powershell
+python -m backend.validate_answers --extended --langfuse-scores
+```
+
+The scores assess exact answer text, source identity and abstention, not
+semantic groundedness or human judgment. Provider outages and rate limits
+are reported separately from answer quality. Drop `--langfuse-scores` to
+avoid evaluation scores. Disable `LANGFUSE_TRACING_ENABLED` to disable all
+observability. Both commands flush buffered traces before exiting; no user
+queries, prompts or repository source are included in these scores.
+
 The local self-hosted deployment is a separate Compose stack. It runs Langfuse
 web and worker services with PostgreSQL, ClickHouse, MinIO and Redis. The
-official self-hosting guide recommends at least 16 GiB RAM. Allocate at least
-16 GiB to Docker before starting the full local deployment; it has not been
-validated below that recommendation.
+official self-hosting guide recommends at least 16 GiB RAM. For local learning only, a lower memory allocation may start the stack, but
+concurrent workloads and startup spikes can trigger out-of-memory failures.
+Monitor `docker stats --no-stream` and keep Windows memory headroom.
 
 On that host, from the repository root:
 
@@ -474,7 +510,7 @@ The normal pytest suite uses simulated provider responses.
 
 After indexing this repository, run the sample benchmark against its stored snapshot.
 The command uses the configured database and BGE model and prints JSON.
-The nine sample cases measure file relevance. Per-query `retrieval_ms` and
+The 32 cases measure file relevance. Per-query `retrieval_ms` and
 `mean_retrieval_ms` include query embedding and search, excluding model loading
 and answer generation.
 

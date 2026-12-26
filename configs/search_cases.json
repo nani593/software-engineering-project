@@ -1,38 +1,195 @@
 [
   {
     "query": "How are keyword and vector search ranks combined?",
-    "expected_files": ["backend/storage/retrieval.py"]
+    "expected_files": [
+      "backend/storage/retrieval.py"
+    ]
   },
   {
     "query": "Where are oversized Python functions split into smaller excerpts?",
-    "expected_files": ["backend/ingestion/code_chunker.py"]
+    "expected_files": [
+      "backend/ingestion/code_chunker.py"
+    ]
   },
   {
     "query": "How does indexing replace a repository snapshot in the database?",
-    "expected_files": ["backend/ingestion/pipeline.py", "backend/storage/repository.py"]
+    "expected_files": [
+      "backend/ingestion/pipeline.py",
+      "backend/storage/repository.py"
+    ]
   },
   {
     "query": "Where is the GitHub repository URL validated and normalized?",
-    "expected_files": ["backend/ingestion/github_loader.py"]
+    "expected_files": [
+      "backend/ingestion/github_loader.py"
+    ]
   },
   {
     "query": "Which files and directories does discover_files ignore?",
-    "expected_files": ["backend/ingestion/file_filter.py"]
+    "expected_files": [
+      "backend/ingestion/file_filter.py"
+    ]
   },
   {
     "query": "How does embed_query prepare a question for BGE?",
-    "expected_files": ["backend/ingestion/embedder.py"]
+    "expected_files": [
+      "backend/ingestion/embedder.py"
+    ]
   },
   {
     "query": "Where are SQLAlchemy sessions created?",
-    "expected_files": ["backend/storage/database.py"]
+    "expected_files": [
+      "backend/storage/database.py"
+    ]
   },
   {
     "query": "How does the parser extract Python code units?",
-    "expected_files": ["backend/ingestion/code_parser.py"]
+    "expected_files": [
+      "backend/ingestion/code_parser.py"
+    ]
   },
   {
     "query": "Where is the Groq chat model configured?",
-    "expected_files": ["backend/core/llm.py"]
+    "expected_files": [
+      "backend/core/llm.py"
+    ]
+  },
+  {
+    "query": "Which function prevents repository URL redirects during cloning?",
+    "expected_files": [
+      "backend/ingestion/github_loader.py"
+    ]
+  },
+  {
+    "query": "Where does Windows terminate the entire Git process tree on timeout?",
+    "expected_files": [
+      "backend/ingestion/github_loader.py"
+    ]
+  },
+  {
+    "query": "Where is the maximum allowed individual source file size enforced?",
+    "expected_files": [
+      "backend/ingestion/file_filter.py"
+    ]
+  },
+  {
+    "query": "How are symlinked directories excluded from discovery?",
+    "expected_files": [
+      "backend/ingestion/file_filter.py"
+    ]
+  },
+  {
+    "query": "Where are nested functions distinguished from class methods?",
+    "expected_files": [
+      "backend/ingestion/code_parser.py"
+    ]
+  },
+  {
+    "query": "Where are paths converted to repository-relative POSIX paths?",
+    "expected_files": [
+      "backend/ingestion/code_parser.py"
+    ]
+  },
+  {
+    "query": "Where is class-level context extracted without duplicating method bodies?",
+    "expected_files": [
+      "backend/ingestion/code_chunker.py"
+    ]
+  },
+  {
+    "query": "Which function constructs source text with metadata for embedding?",
+    "expected_files": [
+      "backend/ingestion/code_chunker.py"
+    ]
+  },
+  {
+    "query": "Where are embedding vectors checked for non-finite values and normalization?",
+    "expected_files": [
+      "backend/ingestion/embedder.py"
+    ]
+  },
+  {
+    "query": "Where is the token sequence length checked before encoding?",
+    "expected_files": [
+      "backend/ingestion/embedder.py"
+    ]
+  },
+  {
+    "query": "How does indexing reject a repository without Python definitions?",
+    "expected_files": [
+      "backend/ingestion/pipeline.py"
+    ]
+  },
+  {
+    "query": "Where are embedding dimensions and chunk counts validated before storage?",
+    "expected_files": [
+      "backend/storage/repository.py"
+    ]
+  },
+  {
+    "query": "Where is the unique constraint on repository and chunk identifier?",
+    "expected_files": [
+      "backend/storage/models.py"
+    ]
+  },
+  {
+    "query": "Where is the generated full-text search vector and GIN index created?",
+    "expected_files": [
+      "backend/storage/migrations/versions/0002_hybrid_search.py"
+    ]
+  },
+  {
+    "query": "Which function computes cosine similarity of vectors in SQL?",
+    "expected_files": [
+      "backend/storage/retrieval.py"
+    ]
+  },
+  {
+    "query": "Where are candidate result lists deduplicated using chunk database identity?",
+    "expected_files": [
+      "backend/storage/retrieval.py"
+    ]
+  },
+  {
+    "query": "Where is a query-specific penalty applied to test files during ranking?",
+    "expected_files": [
+      "backend/search.py"
+    ]
+  },
+  {
+    "query": "Where are GitHub source links and line anchors constructed?",
+    "expected_files": [
+      "backend/search.py"
+    ]
+  },
+  {
+    "query": "How does the API reject requests with unexpected properties and null bytes?",
+    "expected_files": [
+      "backend/api.py"
+    ]
+  },
+  {
+    "query": "Which function rejects concurrent repository updates using a nonblocking lock?",
+    "expected_files": [
+      "backend/api.py"
+    ]
+  },
+  {
+    "query": "Where is the exact UTF-8 prompt size budget enforced?",
+    "expected_files": [
+      "backend/answer.py"
+    ]
+  },
+  {
+    "query": "Where do unknown citation IDs cause an invalid model response error?",
+    "expected_files": [
+      "backend/answer.py"
+    ]
+  },
+  {
+    "query": "Where are retrieval recall, hit rate, and reciprocal rank computed?",
+    "expected_files": [
+      "backend/evaluation.py"
+    ]
   }
 ]

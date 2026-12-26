@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import sessionmaker
 
+from backend.core.observability import trace_span, update_observation
 from backend.ingestion.embedder import CodeEmbedder
 from backend.ingestion.github_loader import normalize_repository_url
 from backend.storage.retrieval import search_hybrid_code_chunks
@@ -68,33 +69,44 @@ def search_repository(
     url = normalize_repository_url(repository_url)
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
         raise ValueError("top_k must be a positive integer.")
-    vector = embedder.embed_query(query)
     pool_size = top_k + 8
-    with session_factory() as session:
-        results = search_hybrid_code_chunks(
-            session,
-            query,
-            vector,
-            repository_url=url,
-            top_k=pool_size,
-            candidate_k=max(20, pool_size),
-        )
-        return [
-            SearchHit(
-                repository_id=chunk.repository_id,
-                chunk_id=chunk.chunk_id,
-                file_path=chunk.file_path,
-                start_line=chunk.start_line,
-                end_line=chunk.end_line,
-                name=chunk.name,
-                parent_name=chunk.parent_name,
-                chunk_type=chunk.chunk_type,
-                content=chunk.content,
-                score=score,
-                source_url=(
-                    f"{url}/blob/HEAD/{quote(chunk.file_path)}"
-                    f"#L{chunk.start_line}-L{chunk.end_line}"
-                ),
-            )
-            for chunk, score in _rank_candidates(results, query, top_k)
-        ]
+    with trace_span(
+        "retrieval", as_type="retriever", metadata={"top_k": top_k}
+    ) as span:
+        with trace_span("query-embedding", as_type="embedding"):
+            vector = embedder.embed_query(query)
+        with session_factory() as session:
+            with trace_span(
+                "hybrid-search", metadata={"candidate_k": max(20, pool_size)}
+            ) as hybrid:
+                results = search_hybrid_code_chunks(
+                    session,
+                    query,
+                    vector,
+                    repository_url=url,
+                    top_k=pool_size,
+                    candidate_k=max(20, pool_size),
+                )
+                update_observation(hybrid, metadata={"candidate_count": len(results)})
+            with trace_span("rank-candidates"):
+                hits = [
+                    SearchHit(
+                        repository_id=chunk.repository_id,
+                        chunk_id=chunk.chunk_id,
+                        file_path=chunk.file_path,
+                        start_line=chunk.start_line,
+                        end_line=chunk.end_line,
+                        name=chunk.name,
+                        parent_name=chunk.parent_name,
+                        chunk_type=chunk.chunk_type,
+                        content=chunk.content,
+                        score=score,
+                        source_url=(
+                            f"{url}/blob/HEAD/{quote(chunk.file_path)}"
+                            f"#L{chunk.start_line}-L{chunk.end_line}"
+                        ),
+                    )
+                    for chunk, score in _rank_candidates(results, query, top_k)
+                ]
+        update_observation(span, metadata={"returned_count": len(hits)})
+        return hits

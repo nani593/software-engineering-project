@@ -12,7 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import sessionmaker
 
 from backend.core.llm import get_llm
-from backend.core.observability import flush_langfuse, invoke_generation
+from backend.core.observability import (
+    flush_langfuse,
+    invoke_generation,
+    trace_span,
+    update_observation,
+)
 from backend.ingestion.embedder import CodeEmbedder
 from backend.ingestion.github_loader import normalize_repository_url
 from backend.search import SearchHit, search_repository
@@ -145,13 +150,42 @@ def generate_answer(
     prompt_budget: int = DEFAULT_PROMPT_BUDGET,
 ) -> Answer:
     """Render one-based citations in first-use order from validated source IDs."""
+    with trace_span("answer-flow", as_type="chain") as observation:
+        result = _generate_answer(question, hits, llm=llm, prompt_budget=prompt_budget)
+        update_observation(
+            observation,
+            metadata={
+                "citation_count": len(result.sources),
+                "abstained": not result.sources,
+            },
+        )
+        return result
+
+
+def _generate_answer(
+    question: str,
+    hits: list[SearchHit],
+    *,
+    llm: BaseChatModel | None,
+    prompt_budget: int,
+) -> Answer:
     if not hits:
         return Answer(NO_EVIDENCE, ())
     if any(hit.repository_id != hits[0].repository_id for hit in hits):
         raise RepositoryScopeError("Answer excerpts must belong to one repository.")
-    hits, payload = _pack_context(
-        question, _focus_evidence(question, hits), prompt_budget
-    )
+    with trace_span(
+        "context-packing", metadata={"prompt_budget_bytes": prompt_budget}
+    ) as span:
+        hits, payload = _pack_context(
+            question, _focus_evidence(question, hits), prompt_budget
+        )
+        update_observation(
+            span,
+            metadata={
+                "packed_excerpt_count": len(hits),
+                "prompt_bytes": len((SYSTEM_PROMPT + payload).encode()),
+            },
+        )
     model = get_llm() if llm is None else llm
     message = invoke_generation(
         lambda: model.invoke(
@@ -207,10 +241,19 @@ def answer_repository(
     top_k: int = 5,
     prompt_budget: int = DEFAULT_PROMPT_BUDGET,
 ) -> Answer:
-    hits = search_repository(
-        repository_url, question, session_factory, embedder=embedder, top_k=top_k
-    )
-    return generate_answer(question, hits, llm=llm, prompt_budget=prompt_budget)
+    with trace_span("rag-ask", as_type="chain", metadata={"top_k": top_k}) as span:
+        hits = search_repository(
+            repository_url, question, session_factory, embedder=embedder, top_k=top_k
+        )
+        result = generate_answer(question, hits, llm=llm, prompt_budget=prompt_budget)
+        update_observation(
+            span,
+            metadata={
+                "citation_count": len(result.sources),
+                "abstained": not result.sources,
+            },
+        )
+        return result
 
 
 def main() -> None:
