@@ -1,4 +1,5 @@
 
+import os
 import re
 from pathlib import Path
 
@@ -56,20 +57,28 @@ def clone_repository(repository_url: str, *, directory: Path = REPOSITORY_DIR) -
             repository_url,
             destination,
             depth=1,
+            kill_after_timeout=120,
             # Public indexing must not wait for an interactive login or use
             # the developer's configured Git credential helper.
             env={
                 "GIT_TERMINAL_PROMPT": "0",
                 "GIT_ASKPASS": "",
-                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_COUNT": "3",
                 "GIT_CONFIG_KEY_0": "credential.helper",
                 "GIT_CONFIG_VALUE_0": "",
+                "GIT_CONFIG_KEY_1": "http.followRedirects",
+                "GIT_CONFIG_VALUE_1": "false",
+                "GIT_CONFIG_KEY_2": "protocol.allow",
+                "GIT_CONFIG_VALUE_2": "never",
+                "GIT_ALLOW_PROTOCOL": "https",
             },
         )
 
     except GitCommandError as exc:
         raise CloneError(
-            f"Repository cloning failed: {exc}"
+            "Repository cloning failed"
         ) from exc
 
     return str(destination.resolve())
