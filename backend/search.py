@@ -30,14 +30,37 @@ class SearchHit:
     source_url: str | None = None
 
 
-def _documentation_slots(query: str, top_k: int) -> int:
-    """Keep the code-only ranking for implementation and test queries."""
-    if re.search(r"\breadme\b", query, re.I):
-        if re.search(r"\b(code|implementation|compare|conflict\w*)\b", query, re.I):
-            return min(2, top_k // 2)
-        return top_k
+def _query_intent(query: str) -> str:
+    """Resolve explicit source requests before broad setup vocabulary."""
+    mentions_readme = re.search(r"\breadme\b", query, re.I)
+    comparison = re.search(
+        r"\b(compare\w*|versus|vs|conflict\w*|differ\w*|match\w*|agree\w*|"
+        r"consistent|contradict\w*|behav\w*|actually|claims?)\b",
+        query,
+        re.I,
+    )
+    symbol = re.search(r"\.py\b|\w+\(|\b\w+_\w+\b", query)
+    if mentions_readme:
+        if comparison or re.search(
+            r"\b(and|against)\s+(?:the )?(code|implementation)\b", query, re.I
+        ):
+            return "mixed"
+        if re.search(
+            r"\b(according to|say\w*|describe\w*|document\w*|recommend\w*)\b",
+            query,
+            re.I,
+        ):
+            return "readme"
+        return "mixed" if symbol else "readme"
+
+    if re.search(
+        r"\b(validat\w*|enforc\w*|reject\w*|rais\w*|return\w*|internally)\b",
+        query,
+        re.I,
+    ):
+        return "code"
     if not re.search(
-        r"\b(install\w*|setup|set up|quick ?start|getting started|prerequisites?|"
+        r"\b(install\w*|setup|set up|quick ?start|get(?:ting)? started|prerequisites?|"
         r"usage|overview|purpose|deploy\w*|configure|configuration|docker|"
         r"api[ _]key|verify indexing|run (?:the )?tests|requirements|"
         r"environment variables?|how to (?:run|use|start|build)|"
@@ -46,12 +69,19 @@ def _documentation_slots(query: str, top_k: int) -> int:
         query,
         re.I,
     ):
-        return 0
-    if re.search(
-        r"\.py\b|\w+\(|\b(implement\w*|internally|function|method|class)\b", query, re.I
-    ):
+        return "code"
+    if symbol or re.search(r"\b(implement\w*|function|method|class)\b", query, re.I):
+        return "mixed"
+    return "setup"
+
+
+def _documentation_slots(query: str, top_k: int) -> int:
+    intent = _query_intent(query)
+    if intent == "mixed":
         return min(2, top_k // 2)
-    return min(3, top_k)
+    if intent == "readme":
+        return top_k
+    return min(3, top_k) if intent == "setup" else 0
 
 
 def _rank_docs(docs, query):
@@ -68,7 +98,25 @@ def _rank_docs(docs, query):
     def words(text):
         return set(re.findall(r"[^\W_]{3,}", text.casefold()))
 
-    terms = words(query) - set(
+    if re.search(r"\bget(?:ting)? started\b", query, re.I):
+        docs = sorted(
+            docs,
+            key=lambda pair: (
+                not re.search(
+                    r"\b(getting started|quick ?start|installation|setup)\b",
+                    pair[0].name or "",
+                    re.I,
+                )
+            ),
+        )
+    # A README question names the source, not necessarily the section.
+    topic = re.sub(
+        r"^.*?\breadme(?:\.md)?\s+(?:say|tell us|explain)\s+about\s+",
+        "",
+        query,
+        flags=re.I,
+    )
+    terms = words(topic) - set(
         "the how what can use does this that for with without from and".split()
     )
 
@@ -85,19 +133,23 @@ def _rank_docs(docs, query):
 def _rank_candidates(results, query: str, top_k: int):
     """Apply bounded rank penalties, preserving raw fusion scores."""
     docs = [r for r in results if r[0].chunk_type == "documentation"]
-    if docs:
-        code = [r for r in results if r[0].chunk_type != "documentation"]
-        count = _documentation_slots(query, top_k)
-        selected = _rank_docs(docs, query)[:count]
-        results = code
-        top_k -= len(selected)
-    else:
-        selected = []
+    if not docs:
+        return _rank_code(results, query, top_k)
+    code = [r for r in results if r[0].chunk_type != "documentation"]
+    selected = _rank_docs(docs, query)[: _documentation_slots(query, top_k)]
+    ranked = _rank_code(code, query, top_k - len(selected))
+    # Put both kinds of evidence early, before the prompt budget can run out.
+    if ranked and selected and _query_intent(query) == "mixed":
+        return ranked[:1] + selected + ranked[1:]
+    return selected + ranked
+
+
+def _rank_code(results, query: str, top_k: int):
     test_query = re.search(
         r"\b(?:tests?|testing|pytest|fixtures?|coverage)\b|\btest_", query, re.I
     )
     if test_query:
-        return selected + results[:top_k]
+        return results[:top_k]
 
     ranked = []
     counts = Counter()
@@ -116,7 +168,7 @@ def _rank_candidates(results, query: str, top_k: int):
         penalty = (5 if is_test else 0) + (3 if counts[symbol] > 2 else 0)
         ranked.append((rank + penalty, chunk, score))
     ranked.sort(key=lambda item: item[0])
-    return selected + [(chunk, score) for _, chunk, score in ranked[:top_k]]
+    return [(chunk, score) for _, chunk, score in ranked[:top_k]]
 
 
 def search_repository(

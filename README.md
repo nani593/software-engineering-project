@@ -241,7 +241,10 @@ documentation, symlinks, binary files containing NUL and files over 1 MiB are
 excluded from README ingestion. The first 48 documentation chunks are indexed,
 with a log warning if the rest is omitted. Markdown paragraphs are grouped
 under hash-prefixed headings. Fenced examples remain documentation. Long
-blocks are split to fit the embedding model. Citations link to the original
+blocks are split to fit the embedding model and a 4 KiB limit on JSON-encoded
+excerpt content. Refresh previously indexed READMEs to apply the byte limit.
+Large whitespace gaps can separate chunks without changing line numbers.
+Citations link to the original
 lines on GitHub at HEAD, so refresh the index when the repository changes.
 
 Cloning accepts public GitHub HTTPS URLs, disables redirects and interactive
@@ -488,7 +491,10 @@ keyword searches keep their original matching rules.
 Repository search ranks code and README excerpts in separate hybrid pools.
 Implementation queries default to code. Setup, usage and overview phrases
 can bring up to three README excerpts to the front. A direct README request
-can fill the result set, while comparisons with code reserve space for both.
+can fill the result set. When both sources are available, comparison queries
+put code first and documentation second. Use at least two results for a
+comparison. With one result, implementation questions favor code and explicit
+README questions favor documentation.
 The introductory excerpt is preferred for project overviews. Other documentation
 queries favor complete term matches and relevant headings. These are English
 keyword heuristics. Mention README explicitly if a setup question misses it.

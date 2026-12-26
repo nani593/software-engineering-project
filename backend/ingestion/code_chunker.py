@@ -1,4 +1,5 @@
 import ast
+import json
 from typing import Optional
 
 
@@ -129,8 +130,18 @@ class _NeedsSourceSplit(ValueError):
     """A complete statement cannot fit into one embedding."""
 
 
+def _content_bytes(text: str) -> int:
+    """Count escaped UTF-8 bytes as serialized by the answer context packer."""
+    return len(json.dumps(text, ensure_ascii=False).encode())
+
+
 def _split_source(
-    chunk: dict, tokenizer, limit: int, *, max_parts: int | None = None
+    chunk: dict,
+    tokenizer,
+    limit: int,
+    *,
+    max_parts: int | None = None,
+    max_content_bytes: int | None = None,
 ) -> list[dict]:
     """Bisect contiguous source, preferring newlines, without dropping text."""
     parts = []
@@ -138,6 +149,17 @@ def _split_source(
     def split(text: str, line: int) -> None:
         if max_parts is not None and len(parts) >= max_parts:
             return
+        if max_content_bytes is not None:
+            if not text.strip():
+                return
+            if _content_bytes(text) > max_content_bytes:
+                # Extremely long lines or runs of whitespace can use few tokens.
+                # Bisect before tokenizing and never emit whitespace-only parts.
+                middle = len(text) // 2
+                cut = text.rfind("\n", middle // 2, middle) + 1 or middle
+                split(text[:cut], line)
+                split(text[cut:], line + text[:cut].count("\n"))
+                return
         end = line + text.rstrip("\n").count("\n")
         part = {
             **chunk,

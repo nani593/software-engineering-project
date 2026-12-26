@@ -5,10 +5,12 @@ import re
 from io import StringIO
 from pathlib import Path
 
-from backend.ingestion.code_chunker import _split_source, _token_count
+from backend.ingestion.code_chunker import _content_bytes, _split_source, _token_count
 from backend.ingestion.file_filter import MAX_FILE_SIZE
 
 MAX_README_CHUNKS = 48
+# Leave space in the 16 KiB default prompt for metadata, the question and code.
+MAX_README_CONTENT_BYTES = 4096
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+)")
 _FENCE = re.compile(r"^ {0,3}(\x60{3,}|~{3,})")
 
@@ -85,7 +87,10 @@ def create_readme_chunks(readme, tokenizer, max_sequence_length):
             gap = lines[pending["end_line"] : start]
             if section == previous and not any(line.strip() for line in gap):
                 merged = make(section, pending["start_line"] - 1, end)
-                if _token_count(merged, tokenizer) <= target:
+                if (
+                    _content_bytes(merged["content"]) <= MAX_README_CONTENT_BYTES
+                    and _token_count(merged, tokenizer) <= target
+                ):
                     pending = merged
                     continue
             chunks.append(pending)
@@ -95,12 +100,16 @@ def create_readme_chunks(readme, tokenizer, max_sequence_length):
             return chunks[:MAX_README_CHUNKS]
         block = make(section, start, end)
         previous = section
-        if _token_count(block, tokenizer) > max_sequence_length:
+        if (
+            _content_bytes(block["content"]) > MAX_README_CONTENT_BYTES
+            or _token_count(block, tokenizer) > max_sequence_length
+        ):
             chunks.extend(
                 _split_source(
                     block,
                     tokenizer,
                     max_sequence_length,
+                    max_content_bytes=MAX_README_CONTENT_BYTES,
                     max_parts=MAX_README_CHUNKS + 1 - len(chunks),
                 )
             )
