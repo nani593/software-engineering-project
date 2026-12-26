@@ -77,6 +77,44 @@ After editing code or deployment settings rerun the build and startup command.
 This configuration is for trusted local use. It provides no public access
 controls or TLS.
 
+### Optional Langfuse observability
+
+Answer generation can emit metadata-only traces to Langfuse. Tracing is
+disabled by default. When enabled, traces include the configured model,
+provider, prompt budget, number of retrieved excerpts, latency and token
+counts when provided by the model. Questions, prompts, source excerpts,
+repository URLs and generated answers are not sent to Langfuse.
+
+The local self-hosted deployment is a separate Compose stack. It runs Langfuse
+web and worker services with PostgreSQL, ClickHouse, MinIO and Redis. The
+official self-hosting guide recommends at least 16 GiB RAM. Allocate at least
+16 GiB to Docker before starting the full local deployment; it has not been
+validated below that recommendation.
+
+On that host, from the repository root:
+
+```powershell
+python docker/setup_langfuse.py
+docker compose up -d --wait
+docker compose -p langfuse -f docker/langfuse-compose.yml --env-file docker/.env.langfuse up -d
+```
+
+Open [Langfuse](http://127.0.0.1:3000), create an organization and project,
+then copy its public and secret project keys into the root `.env`. Set
+`LANGFUSE_TRACING_ENABLED=true`. For the host Python app, set
+`LANGFUSE_BASE_URL=http://localhost:3000`; the Docker app uses the internal
+Compose network URL by default. Recreate the app container after changing its
+environment. Never commit either local environment file.
+
+Stop the Langfuse services with:
+
+```powershell
+docker compose -p langfuse -f docker/langfuse-compose.yml --env-file docker/.env.langfuse down
+```
+
+This keeps trace data in named volumes. Add `-v` only when intentionally
+erasing Langfuse traces and local database data.
+
 ## Host Python setup
 
 1. Create and activate a Python virtual environment.

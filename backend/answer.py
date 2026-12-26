@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import sessionmaker
 
 from backend.core.llm import get_llm
+from backend.core.observability import flush_langfuse, invoke_generation
 from backend.ingestion.embedder import CodeEmbedder
 from backend.ingestion.github_loader import normalize_repository_url
 from backend.search import SearchHit, search_repository
@@ -151,9 +153,17 @@ def generate_answer(
         question, _focus_evidence(question, hits), prompt_budget
     )
     model = get_llm() if llm is None else llm
-    message = model.invoke(
-        [("system", SYSTEM_PROMPT), ("human", payload)],
-        response_format={"type": "json_object"},
+    message = invoke_generation(
+        lambda: model.invoke(
+            [("system", SYSTEM_PROMPT), ("human", payload)],
+            response_format={"type": "json_object"},
+        ),
+        model_name=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+        metadata={
+            "provider": "groq",
+            "retrieved_excerpt_count": len(hits),
+            "prompt_budget_bytes": prompt_budget,
+        },
     )
     try:
         response = _Response.model_validate_json(message.content)
@@ -223,7 +233,10 @@ def main() -> None:
             prompt_budget=args.prompt_budget,
         )
     finally:
-        engine.dispose()
+        try:
+            flush_langfuse()
+        finally:
+            engine.dispose()
     print(answer.text)
     for index, hit in enumerate(answer.sources, 1):
         print(f"[{index}] {hit.file_path}:{hit.start_line}-{hit.end_line}")

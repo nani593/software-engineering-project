@@ -23,6 +23,7 @@ from backend.answer import (
     generate_answer,
 )
 from backend.core.llm import MissingLLMConfiguration
+from backend.core.observability import flush_langfuse
 from backend.ingestion.embedder import CodeEmbedder
 from backend.ingestion.github_loader import CloneError, normalize_repository_url
 from backend.ingestion.pipeline import IndexResult, index_repository
@@ -131,8 +132,11 @@ def create_app(
                 "write_lock": Lock(),
             }
         finally:
-            if engine is not None:
-                engine.dispose()
+            try:
+                flush_langfuse()
+            finally:
+                if engine is not None:
+                    engine.dispose()
 
     api = FastAPI(title="Repository Code Assistant", lifespan=lifespan)
     public = Path(__file__).resolve().parents[1] / "frontend" / "public"
