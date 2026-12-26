@@ -9,6 +9,7 @@ pytest-asyncio
 ruff
 langchain-groq
 langchain-core
+websockets==17.4
 
 python-dotenv
 GitPython
