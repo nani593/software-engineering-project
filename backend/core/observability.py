@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
 
@@ -66,6 +67,7 @@ def trace_span(
     name: str,
     *,
     metadata: Metadata | None = None,
+    session_id: UUID | None = None,
     as_type: ObservationType = "span",
     model_name: str | None = None,
     model_parameters: Metadata | None = None,
@@ -81,6 +83,7 @@ def trace_span(
 
     observation = None
     token = None
+    scope = ExitStack()
     try:
         args: dict[str, Any] = {
             "name": name,
@@ -92,6 +95,13 @@ def trace_span(
         if model_parameters is not None:
             args["model_parameters"] = model_parameters
         parent = _parent.get()
+        if parent is None:
+            from langfuse import propagate_attributes
+
+            # Manual spans inherit attributes at creation, including the root.
+            scope.enter_context(
+                propagate_attributes(session_id=str(session_id or uuid4()))
+            )
         # The SDK's child-observation API preserves OpenTelemetry sampling and
         # the actual parent. trace_context is for joining remote traces.
         starter = parent if parent is not None else _get_langfuse_client()
@@ -115,6 +125,10 @@ def trace_span(
                 observation.end()
             except Exception as exc:
                 _telemetry_failure("end", exc)
+        try:
+            scope.close()
+        except Exception as exc:
+            _telemetry_failure("session cleanup", exc)
 
 
 def invoke_generation(

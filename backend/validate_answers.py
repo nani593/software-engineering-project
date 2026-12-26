@@ -5,7 +5,7 @@ import json
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from time import perf_counter
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from groq import APIError, APITimeoutError, RateLimitError
 from langchain_core.language_models import BaseChatModel
@@ -127,9 +127,14 @@ def validate_answers(
 ) -> list[dict]:
     """Measure exact-text and source-identity agreement, not semantic correctness."""
     results = []
+    session_id = uuid4()
     for case in build_cases(extended):
         context = (
-            trace_span("answer-evaluation-case", metadata={"case": case.name})
+            trace_span(
+                "answer-evaluation-case",
+                metadata={"case": case.name},
+                session_id=session_id,
+            )
             if langfuse_scores
             else nullcontext()
         )

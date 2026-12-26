@@ -274,14 +274,22 @@ def test_real_sdk_parent_child_and_sampling(monkeypatch, sampled):
     )
     _enable(monkeypatch, client)
     try:
-        with observability.trace_span("root", as_type="chain") as root:
+        session_id = UUID("11111111-1111-4111-8111-111111111111")
+        with observability.trace_span(
+            "root", as_type="chain", session_id=session_id
+        ) as root:
             with observability.trace_span("child", as_type="retriever") as child:
                 assert root.trace_id == child.trace_id
+        with observability.trace_span("next"):
+            pass
         observability.flush_langfuse()
         provider.force_flush()
         spans = {span.name: span for span in exporter.get_finished_spans()}
         if sampled:
-            assert set(spans) == {"root", "child"}
+            assert set(spans) == {"root", "child", "next"}
+            for name in ("root", "child"):
+                assert spans[name].attributes["session.id"] == str(session_id)
+            assert UUID(spans["next"].attributes["session.id"]) != session_id
             assert spans["child"].parent.span_id == spans["root"].context.span_id
         else:
             assert not spans

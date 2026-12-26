@@ -13,7 +13,9 @@ const excerpt = {
   source_url: sample.url + "/blob/HEAD/demo.py#L1-L2"
 };
 let records = [sample, other], failure = "";
+const sentSessions = [];
 window.fetch = async (path, options) => {
+  if (/\/(ask|search)$/.test(path)) sentSessions.push(JSON.parse(options.body).session_id);
   const json = data => new Response(JSON.stringify(data));
   if (path === "/health") return json({status: "ok"});
   if (path.startsWith("/repositories?")) {
@@ -94,6 +96,13 @@ window.addEventListener("load", async () => {
     check(!$("history").childElementCount, "no history leak");
     await choose(0);
     check($("history").childElementCount === 2, "restore history");
+    const [searchId, ...asks] = sentSessions;
+    check(searchId && asks[0] && searchId !== asks[0], "separate mode sessions");
+    check(asks.every(id => id === asks[0]), "stable session across retries and turns");
+    await click("clear");
+    type("new conversation");
+    await click("send");
+    check(sentSessions.at(-1) !== asks[0], "fresh session after clear");
     await click("refresh");
     await click("submit");
     check(!$("history").childElementCount, "refresh invalidation");

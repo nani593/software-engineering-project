@@ -92,6 +92,14 @@ to Langfuse. This means trace-based review of prompt or answer content is
 intentionally unavailable; the LangChain callback is not used because it
 captures full inputs and outputs by default.
 
+Each request has its own trace. In a secure browser context (including
+localhost), each repository and mode in a tab reuses one random session ID
+until history is cleared, the index is refreshed or the page reloads.
+API clients can send the same optional `session_id` (UUID v4) in successive
+ask or search JSON bodies. Without it, each root trace gets a new ID.
+Scored evaluation cases share a session per run. These IDs group traces
+only and do not add conversation memory or grant access.
+
 Traces use the `development` environment. Langfuse infers cost only when the
 model name and usage types match a configured price definition; add a project
 model price if `openai/gpt-oss-20b` is not recognized by the local instance.

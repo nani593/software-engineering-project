@@ -52,6 +52,21 @@ def test_health_docs_and_engine_lifecycle(monkeypatch):
     engine.dispose.assert_called_once()
 
 
+@pytest.mark.parametrize("route,field", [("ask", "question"), ("search", "query")])
+def test_session_id_reaches_trace_before_retrieval(monkeypatch, route, field):
+    trace = MagicMock()
+    monkeypatch.setattr(api, "trace_span", trace)
+    monkeypatch.setattr(api, "_indexed_url", Mock(side_effect=api.HTTPException(404)))
+    session_id = uuid4()
+    with TestClient(api.create_app(Mock())) as client:
+        response = client.post(
+            f"/repositories/{uuid4()}/{route}",
+            json={field: "hello", "session_id": str(session_id)},
+        )
+    assert response.status_code == 404
+    assert trace.call_args.kwargs["session_id"] == session_id
+
+
 def test_invalid_inputs_do_not_access_database():
     factory = Mock()
     with TestClient(api.create_app(factory)) as client:
@@ -63,6 +78,7 @@ def test_invalid_inputs_do_not_access_database():
             (base + "/search", {"query": "   "}),
             (base + "/search", {"query": "hello", "top_k": True}),
             (base + "/ask", {"question": "hello", "top_k": 51}),
+            (base + "/ask", {"question": "hello", "session_id": "private text"}),
             (base + "/ask", {"question": "hello", "prompt_budget": -1}),
             (base + "/ask", {"question": "hello", "repository_url": URL}),
         ]:
