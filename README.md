@@ -124,6 +124,16 @@ are untouched. The parser applies the file filter and records paths relative
 to the repository root. The reported file count includes only files contributing
 searchable chunks.
 
+Cloning accepts public GitHub HTTPS URLs, disables redirects and interactive
+credentials, and has a 120-second timeout. On Windows, timeout cleanup uses
+`taskkill /T`; if it cannot confirm process-tree termination, the root process
+is stopped when possible and indexing fails with a sanitized error. Descendant
+termination cannot be guaranteed when Windows denies or times out taskkill.
+These controls are not a resource sandbox: repository download size is not
+capped, and file filtering does not perform content-based secret detection.
+Index only trusted public repositories in an environment with appropriate
+network and resource limits.
+
 Cloning, parsing, chunking and embedding finish before a database transaction
 starts. This keeps the transaction short. If writing the new chunks fails,
 rollback restores the previous snapshot. An empty result is rejected to avoid

@@ -72,7 +72,8 @@ def discover_files(repository_path: str) -> list[Path]:
             if (
                 filename.lower() in IGNORED_FILES
                 or filename.lower().startswith(".env.")
-                or filename.lower() in {"credentials.json", "secrets.json", "secrets.yaml", "secrets.yml"}
+                or filename.lower()
+                in {"credentials.json", "secrets.json", "secrets.yaml", "secrets.yml"}
             ):
                 continue
 

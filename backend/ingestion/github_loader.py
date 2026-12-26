@@ -9,6 +9,8 @@ from git.exc import GitCommandError
 
 REPOSITORY_DIR = Path("data/repositories")
 CLONE_TIMEOUT_SECONDS = 120
+WINDOWS_TASKKILL_TIMEOUT_SECONDS = 10
+WINDOWS_PROCESS_WAIT_TIMEOUT_SECONDS = 5
 
 
 class CloneError(RuntimeError):
@@ -16,28 +18,50 @@ class CloneError(RuntimeError):
 
 
 def _terminate_windows_process_tree(process: subprocess.Popen) -> None:
+    cleanup_error: Exception | None = None
     try:
         result = subprocess.run(
             ["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
             check=False,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=10,
+            timeout=WINDOWS_TASKKILL_TIMEOUT_SECONDS,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        if process.poll() is None:
-            process.kill()
-        process.communicate()
-        raise CloneError("Unable to terminate timed-out Git process tree") from exc
+        cleanup_error = exc
+    else:
+        if result.returncode != 0:
+            cleanup_error = RuntimeError("taskkill failed")
 
-    if result.returncode != 0:
-        if process.poll() is None:
+    try:
+        process.wait(timeout=WINDOWS_PROCESS_WAIT_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if cleanup_error is None:
+            cleanup_error = exc
+        try:
             process.kill()
-        process.communicate()
-        raise CloneError("Unable to terminate timed-out Git process tree")
+        except OSError as kill_error:
+            if cleanup_error is None:
+                cleanup_error = kill_error
+        try:
+            process.wait(timeout=WINDOWS_PROCESS_WAIT_TIMEOUT_SECONDS)
+        except (OSError, subprocess.TimeoutExpired) as wait_error:
+            if cleanup_error is None:
+                cleanup_error = wait_error
+    finally:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError as exc:
+                    if cleanup_error is None:
+                        cleanup_error = exc
 
-    process.communicate()
+    if cleanup_error is not None:
+        raise CloneError(
+            "Unable to terminate timed-out Git process tree"
+        ) from cleanup_error
 
 
 def _clone_with_windows_timeout(
@@ -60,18 +84,19 @@ def _clone_with_windows_timeout(
     process = subprocess.Popen(
         command,
         env=process_env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
     )
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
+        return_code = process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         _terminate_windows_process_tree(process)
         raise
 
-    if process.returncode:
-        raise GitCommandError(command, process.returncode, stderr, stdout)
+    if return_code:
+        raise GitCommandError(command, return_code)
 
 
 def normalize_repository_url(repository_url: str) -> str:
@@ -150,5 +175,7 @@ def clone_repository(repository_url: str, *, directory: Path = REPOSITORY_DIR) -
         ) from exc
     except subprocess.TimeoutExpired as exc:
         raise CloneError("Repository cloning timed out") from exc
+    except OSError as exc:
+        raise CloneError("Repository cloning failed") from exc
 
     return str(destination.resolve())
