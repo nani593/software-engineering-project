@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -71,19 +72,22 @@ def test_workspace_in_browser(tmp_path, width):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            browser_args = [
+                browser,
+                "--headless",
+                "--no-first-run",
+                "--disable-background-networking",
+                "--disable-extensions",
+                f"--user-data-dir={tmp_path}",
+                f"--window-size={width},844",
+                "--virtual-time-budget=10000",
+                "--dump-dom",
+                f"http://127.0.0.1:{server.server_port}/",
+            ]
+            if sys.platform.startswith("linux"):
+                browser_args[1:1] = ["--disable-dev-shm-usage"]
             result = subprocess.run(
-                [
-                    browser,
-                    "--headless",
-                    "--no-first-run",
-                    "--disable-background-networking",
-                    "--disable-extensions",
-                    f"--user-data-dir={tmp_path}",
-                    f"--window-size={width},844",
-                    "--virtual-time-budget=10000",
-                    "--dump-dom",
-                    f"http://127.0.0.1:{server.server_port}/",
-                ],
+                browser_args,
                 capture_output=True,
                 timeout=60,
                 check=True,
