@@ -1,6 +1,7 @@
 [tool.pytest.ini_options]
 testpaths = ["backend", "tests"]
 python_files = ["test_*.py"]
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: requires an explicitly configured PostgreSQL test database",
 ]

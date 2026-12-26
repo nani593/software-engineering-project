@@ -7,27 +7,25 @@ from sqlalchemy.orm import sessionmaker
 
 from backend.ingestion import pipeline
 from backend.ingestion.file_filter import MAX_FILE_SIZE
-from backend.ingestion.github_loader import Repo
 
 URL = "https://github.com/example/demo"
 
 
 @pytest.fixture
 def checkout(monkeypatch):
-    def clone(url, destination, depth, env):
-        assert url == URL and depth == 1
-        assert env["GIT_TERMINAL_PROMPT"] == "0"
-        assert env["GIT_CONFIG_KEY_0"] == "credential.helper"
-        assert env["GIT_CONFIG_VALUE_0"] == ""
+    def clone(url, *, directory):
+        assert url in ("https://github.com/Example/Demo.git/", URL)
+        destination = directory / "example_demo"
         (destination / "src").mkdir(parents=True)
         (destination / "src" / "app.py").write_text("def run(): return 42")
         (destination / ".venv").mkdir()
         (destination / ".venv" / "ignored.py").write_text("def ignored(): pass")
         (destination / "big.py").write_text("def big(): pass\n" + " " * MAX_FILE_SIZE)
         (destination / "notes.md").write_text("def example(): pass")
+        return str(destination)
 
     mock = Mock(side_effect=clone)
-    monkeypatch.setattr(Repo, "clone_from", mock)
+    monkeypatch.setattr(pipeline, "clone_repository", mock)
     return mock
 
 
@@ -65,7 +63,7 @@ def test_refresh_replaces_snapshot_and_rolls_back_failure(
     for url in ("https://github.com/Example/Demo.git/", URL):
         result = pipeline.index_repository(url, factory, embedder=embedder)
         assert result == pipeline.IndexResult(123, URL, 1, 1)
-        assert not checkout.call_args.args[1].exists()
+        assert not checkout.call_args.kwargs["directory"].exists()
 
     with pytest.raises(RuntimeError, match="write failed"):
         pipeline.index_repository(URL, factory, embedder=embedder)
@@ -74,7 +72,7 @@ def test_refresh_replaces_snapshot_and_rolls_back_failure(
 
 
 def test_empty_snapshot_never_writes(checkout, embedder):
-    checkout.side_effect = lambda url, destination, **kwargs: destination.mkdir()
+    checkout.side_effect = lambda url, *, directory: str(directory)
     factory = Mock()
     with pytest.raises(ValueError, match="No indexable"):
         pipeline.index_repository(URL, factory, embedder=embedder)

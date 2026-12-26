@@ -1,16 +1,77 @@
 
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from git import Repo
 from git.exc import GitCommandError
 
 REPOSITORY_DIR = Path("data/repositories")
+CLONE_TIMEOUT_SECONDS = 120
 
 
 class CloneError(RuntimeError):
     """Git could not fetch the requested repository."""
+
+
+def _terminate_windows_process_tree(process: subprocess.Popen) -> None:
+    try:
+        result = subprocess.run(
+            ["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
+        raise CloneError("Unable to terminate timed-out Git process tree") from exc
+
+    if result.returncode != 0:
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
+        raise CloneError("Unable to terminate timed-out Git process tree")
+
+    process.communicate()
+
+
+def _clone_with_windows_timeout(
+    repository_url: str,
+    destination: Path,
+    *,
+    env: dict[str, str],
+    timeout: int,
+) -> None:
+    command = [
+        Repo.GitCommandWrapperType.GIT_PYTHON_GIT_EXECUTABLE,
+        "clone",
+        "--depth=1",
+        "--",
+        repository_url,
+        str(destination),
+    ]
+    process_env = os.environ.copy()
+    process_env.update(env)
+    process = subprocess.Popen(
+        command,
+        env=process_env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _terminate_windows_process_tree(process)
+        raise
+
+    if process.returncode:
+        raise GitCommandError(command, process.returncode, stderr, stdout)
 
 
 def normalize_repository_url(repository_url: str) -> str:
@@ -52,33 +113,42 @@ def clone_repository(repository_url: str, *, directory: Path = REPOSITORY_DIR) -
             f"Repository already exists: {destination}"
         )
 
-    try:
-        Repo.clone_from(
-            repository_url,
-            destination,
-            depth=1,
-            kill_after_timeout=120,
-            # Public indexing must not wait for an interactive login or use
-            # the developer's configured Git credential helper.
-            env={
-                "GIT_TERMINAL_PROMPT": "0",
-                "GIT_ASKPASS": "",
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_GLOBAL": os.devnull,
-                "GIT_CONFIG_COUNT": "3",
-                "GIT_CONFIG_KEY_0": "credential.helper",
-                "GIT_CONFIG_VALUE_0": "",
-                "GIT_CONFIG_KEY_1": "http.followRedirects",
-                "GIT_CONFIG_VALUE_1": "false",
-                "GIT_CONFIG_KEY_2": "protocol.allow",
-                "GIT_CONFIG_VALUE_2": "never",
-                "GIT_ALLOW_PROTOCOL": "https",
-            },
-        )
+    env = {
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ASKPASS": "",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_COUNT": "3",
+        "GIT_CONFIG_KEY_0": "credential.helper",
+        "GIT_CONFIG_VALUE_0": "",
+        "GIT_CONFIG_KEY_1": "http.followRedirects",
+        "GIT_CONFIG_VALUE_1": "false",
+        "GIT_CONFIG_KEY_2": "protocol.allow",
+        "GIT_CONFIG_VALUE_2": "never",
+        "GIT_ALLOW_PROTOCOL": "https",
+    }
 
+    try:
+        if os.name == "nt":
+            _clone_with_windows_timeout(
+                repository_url,
+                destination,
+                env=env,
+                timeout=CLONE_TIMEOUT_SECONDS,
+            )
+        else:
+            Repo.clone_from(
+                repository_url,
+                destination,
+                depth=1,
+                kill_after_timeout=CLONE_TIMEOUT_SECONDS,
+                env=env,
+            )
     except GitCommandError as exc:
         raise CloneError(
             "Repository cloning failed"
         ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise CloneError("Repository cloning timed out") from exc
 
     return str(destination.resolve())
