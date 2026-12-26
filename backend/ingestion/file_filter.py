@@ -60,7 +60,8 @@ def discover_files(repository_path: str) -> list[Path]:
         directories[:] = [
             directory
             for directory in directories
-            if directory not in IGNORED_DIRECTORIES
+            if directory.lower() not in IGNORED_DIRECTORIES
+            and not (current_path / directory).is_symlink()
         ]
 
         for filename in filenames:
@@ -68,11 +69,15 @@ def discover_files(repository_path: str) -> list[Path]:
             file_path = current_path / filename
 
             # Ignore sensitive filenames
-            if filename.lower() in IGNORED_FILES:
+            if (
+                filename.lower() in IGNORED_FILES
+                or filename.lower().startswith(".env.")
+                or filename.lower() in {"credentials.json", "secrets.json", "secrets.yaml", "secrets.yml"}
+            ):
                 continue
 
             # Ignore symlinks
-            if file_path.is_symlink():
+            if file_path.is_symlink() or not file_path.is_file():
                 continue
 
             # Check supported extensions
