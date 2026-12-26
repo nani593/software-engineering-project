@@ -6,6 +6,7 @@ import pytest
 
 from backend.storage.repository import _validated_embeddings
 from backend.storage.retrieval import (
+    _term_pair_query,
     reciprocal_rank_fusion,
     search_code_chunks,
     search_code_chunks_by_keyword,
@@ -79,6 +80,24 @@ def test_rrf_combines_rankings_and_deduplicates_chunks():
     assert fused[0][1] == pytest.approx(1 / 61 + 1 / 62)
     assert fused[1][1] == pytest.approx(1 / 61)
     assert len({chunk.id for chunk, _ in fused}) == 3
+
+
+@pytest.mark.parametrize(
+    "query",
+    ['"build tools"', "run -debug", "foo OR bar", "exact_symbol", "how is it", "!!!"],
+)
+def test_pair_fallback_preserves_explicit_queries(query):
+    assert _term_pair_query(query) == ""
+
+
+def test_pair_fallback_normalizes_and_bounds_prose():
+    assert _term_pair_query("Where is retry-budget enforced?") == (
+        "retry budget OR budget enforced"
+    )
+    assert (
+        len(_term_pair_query(" ".join(f"term{i}" for i in range(100))).split(" OR "))
+        <= 15
+    )
 
 
 def test_rrf_handles_empty_rankings():

@@ -12,6 +12,7 @@ from backend.ingestion.code_chunker import create_code_chunks
 from backend.ingestion.code_parser import parse_python_files
 from backend.ingestion.embedder import CodeEmbedder
 from backend.ingestion.github_loader import clone_repository, normalize_repository_url
+from backend.ingestion.markdown_chunker import create_readme_chunks, read_root_readme
 from backend.storage.database import create_database_engine, create_session_factory
 from backend.storage.repository import store_repository_chunks
 
@@ -35,6 +36,7 @@ def index_repository(
     with TemporaryDirectory() as directory:
         checkout = clone_repository(repository_url, directory=Path(directory))
         units = parse_python_files(checkout)
+        readme = read_root_readme(checkout)
 
     if not any(unit["type"] != "import" for unit in units):
         raise ValueError("No indexable Python definitions found.")
@@ -48,6 +50,11 @@ def index_repository(
     )
     if not chunks:
         raise ValueError("No searchable chunks produced.")
+    chunks.extend(
+        create_readme_chunks(
+            readme, embedder.model.tokenizer, embedder.max_sequence_length
+        )
+    )
     embeddings = embedder.embed_documents(chunks)
 
     # The context commits on success and rolls back even a partially flushed write.

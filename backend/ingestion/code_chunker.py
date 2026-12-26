@@ -32,7 +32,7 @@ def _get_class_header(content: str) -> str:
                 bracket_depth = max(bracket_depth - 1, 0)
             elif character == ":" and bracket_depth == 0:
                 header = "\n".join(lines[:line_index])
-                prefix = line[:column + 1].strip()
+                prefix = line[: column + 1].strip()
                 header = f"{header}\n{prefix}" if header else prefix
                 return header
 
@@ -59,9 +59,7 @@ def _get_class_context(unit: dict, code_units: list[dict]) -> str | None:
     except SyntaxError:
         return content
 
-    class_nodes = [
-        node for node in module.body if isinstance(node, ast.ClassDef)
-    ]
+    class_nodes = [node for node in module.body if isinstance(node, ast.ClassDef)]
     if not class_nodes:
         return content
 
@@ -74,16 +72,12 @@ def _get_class_context(unit: dict, code_units: list[dict]) -> str | None:
         if isinstance(node, ast.Pass):
             continue
         if isinstance(node, ast.Expr):
-            if (
-                isinstance(node.value, ast.Constant)
-                and isinstance(node.value.value, str)
+            if isinstance(node.value, ast.Constant) and isinstance(
+                node.value.value, str
             ):
                 context_nodes.append(node)
                 continue
-            if (
-                isinstance(node.value, ast.Constant)
-                and node.value.value is Ellipsis
-            ):
+            if isinstance(node.value, ast.Constant) and node.value.value is Ellipsis:
                 continue
         context_nodes.append(node)
 
@@ -105,6 +99,14 @@ def _get_class_context(unit: dict, code_units: list[dict]) -> str | None:
 
 def format_embedding_document(chunk: dict) -> str:
     """Use identical metadata during token budgeting and embedding."""
+    if chunk["type"] == "documentation":
+        section = " > ".join(
+            filter(None, (chunk.get("parent_name"), chunk.get("name")))
+        )
+        return (
+            f"Repository README: {chunk['file_path']}\n"
+            f"Section: {section}\nDocumentation:\n{chunk['content']}"
+        )
     return (
         f"\nCode type: {chunk['type']}\n"
         f"Function/Class name: {chunk.get('name')}\n"
@@ -127,11 +129,15 @@ class _NeedsSourceSplit(ValueError):
     """A complete statement cannot fit into one embedding."""
 
 
-def _split_source(chunk: dict, tokenizer, limit: int) -> list[dict]:
+def _split_source(
+    chunk: dict, tokenizer, limit: int, *, max_parts: int | None = None
+) -> list[dict]:
     """Bisect contiguous source, preferring newlines, without dropping text."""
     parts = []
 
     def split(text: str, line: int) -> None:
+        if max_parts is not None and len(parts) >= max_parts:
+            return
         end = line + text.rstrip("\n").count("\n")
         part = {
             **chunk,
@@ -183,8 +189,7 @@ def _split_oversized_function(
     ]
     if not definitions or not definitions[0].body:
         raise _NeedsSourceSplit(
-            f"Oversized chunk '{chunk['chunk_id']}' has no splittable "
-            "function body."
+            f"Oversized chunk '{chunk['chunk_id']}' has no splittable function body."
         )
 
     definition = definitions[0]
@@ -260,9 +265,7 @@ def create_code_chunks(
     would otherwise be lost when methods are indexed individually.
     """
     if (tokenizer is None) != (max_sequence_length is None):
-        raise ValueError(
-            "tokenizer and max_sequence_length must be provided together."
-        )
+        raise ValueError("tokenizer and max_sequence_length must be provided together.")
     if max_sequence_length is not None and (
         not isinstance(max_sequence_length, int)
         or isinstance(max_sequence_length, bool)
@@ -290,8 +293,7 @@ def create_code_chunks(
             **unit,
             "content": class_context,
             "chunk_id": (
-                f"{unit['file_path']}:"
-                f"{unit['start_line']}-{unit['end_line']}"
+                f"{unit['file_path']}:{unit['start_line']}-{unit['end_line']}"
             ),
         }
 

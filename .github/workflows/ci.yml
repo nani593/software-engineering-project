@@ -60,6 +60,12 @@ jobs:
       - name: Run tests
         run: python -m pytest --run-integration -q
 
+      - name: Check pinned repository retrieval
+        if: github.event_name == 'workflow_dispatch'
+        run: >-
+          python -m pytest --run-integration --run-retrieval -q -s
+          -m retrieval_benchmark backend/test_retrieval_regression.py
+
   docker-build:
     runs-on: ubuntu-latest
     needs: test

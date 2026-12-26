@@ -1,0 +1,44 @@
+[
+  {
+    "query": "What does this project do?",
+    "expected_files": [
+      "README.md"
+    ],
+    "expected_section": "Repository Code Assistant"
+  },
+  {
+    "query": "How do I start the application with Docker Compose?",
+    "expected_files": [
+      "README.md"
+    ],
+    "expected_section": "Local deployment with Docker Compose"
+  },
+  {
+    "query": "How do I configure the database password?",
+    "expected_files": [
+      "README.md"
+    ],
+    "expected_section": "Local deployment with Docker Compose"
+  },
+  {
+    "query": "Can I use search without a Groq API key?",
+    "expected_files": [
+      "README.md"
+    ],
+    "expected_section": "Local deployment with Docker Compose"
+  },
+  {
+    "query": "How do I verify indexing with the sample repository?",
+    "expected_files": [
+      "README.md"
+    ],
+    "expected_section": "Verify indexing and generation"
+  },
+  {
+    "query": "How do I set up host Python?",
+    "expected_files": [
+      "README.md"
+    ],
+    "expected_section": "Host Python setup"
+  }
+]
