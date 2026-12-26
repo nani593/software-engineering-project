@@ -22,8 +22,16 @@ def validate_cases(cases: object) -> None:
     if not isinstance(cases, list) or not cases:
         raise ValueError("Expected a nonempty JSON array of search cases.")
     for index, case in enumerate(cases, 1):
-        if not isinstance(case, dict) or set(case) != {"query", "expected_files"}:
+        if not isinstance(case, dict) or set(case) - {"expected_section"} != {
+            "query",
+            "expected_files",
+        }:
             raise ValueError(f"Case {index} requires query and expected_files.")
+        if "expected_section" in case and (
+            not isinstance(case["expected_section"], str)
+            or not case["expected_section"].strip()
+        ):
+            raise ValueError(f"Case {index} requires a nonempty section.")
         query, files = case["query"], case["expected_files"]
         if not isinstance(query, str) or not query.strip():
             raise ValueError(f"Case {index} requires a nonempty query.")
@@ -71,10 +79,18 @@ def evaluate_repository(
             elapsed_ms = (perf_counter() - started) * 1000
             paths = [hit.file_path for hit in hits]
             expected = set(case["expected_files"])
-            missing = expected.difference(paths)
-            rank = next(
-                (i for i, path in enumerate(paths, 1) if path in expected), None
-            )
+            section = case.get("expected_section")
+            relevant = {
+                i: hit.file_path
+                for i, hit in enumerate(hits, 1)
+                if hit.file_path in expected
+                and (
+                    not section
+                    or (hit.chunk_type == "documentation" and hit.name == section)
+                )
+            }
+            missing = expected.difference(relevant.values())
+            rank = next(iter(relevant), None)
             recall = (len(expected) - len(missing)) / len(expected)
             results.append(
                 {

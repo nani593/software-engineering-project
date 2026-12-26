@@ -235,6 +235,18 @@ are untouched. The parser applies the file filter and records paths relative
 to the repository root. The reported file count includes only files contributing
 searchable chunks.
 
+Refresh existing indexes once to include the root `README.md` (case-insensitive).
+Indexing still requires searchable Python definitions. Nested READMEs, other
+documentation, symlinks, binary files containing NUL and files over 1 MiB are
+excluded from README ingestion. The first 48 documentation chunks are indexed,
+with a log warning if the rest is omitted. Markdown paragraphs are grouped
+under hash-prefixed headings. Fenced examples remain documentation. Long
+blocks are split to fit the embedding model and a 4 KiB limit on JSON-encoded
+excerpt content. Refresh previously indexed READMEs to apply the byte limit.
+Large whitespace gaps can separate chunks without changing line numbers.
+Citations link to the original
+lines on GitHub at HEAD, so refresh the index when the repository changes.
+
 Cloning accepts public GitHub HTTPS URLs, disables redirects and interactive
 credentials, and has a 120-second timeout. On Windows, timeout cleanup uses
 `taskkill /T`; if it cannot confirm process-tree termination, the root process
@@ -464,6 +476,31 @@ If metadata leaves insufficient room for source, indexing fails before writing.
 
 The retrieval layer supports vector cosine similarity, PostgreSQL full-text keyword retrieval, and hybrid candidate fusion with reciprocal-rank fusion (RRF). PostgreSQL `ts_rank_cd` is a native full-text ranking function, not BM25. Learned reranking remains future work.
 
+The experimental term-pair fallback is **off by default**. Set
+`RETRIEVAL_TERM_PAIR_FALLBACK=true` in `.env` to opt in. Recreate the app
+with `docker compose up -d --wait app` or restart the host process. This
+changes search only and requires no reindexing.
+
+When enabled, if code keyword search has no hits, search tries pairs of
+neighboring terms from the question (up to 16 terms). It gives a single
+partial match a vote in rank fusion only if it is unique or scores at least
+three times as high as the runner-up. Quoted queries, explicit OR, exclusions
+and single identifiers skip this fallback. README ranking and standalone
+keyword searches keep their original matching rules.
+
+Repository search ranks code and README excerpts in separate hybrid pools.
+Implementation queries default to code. Setup, usage and overview phrases
+can bring up to three README excerpts to the front. A direct README request
+can fill the result set. When both sources are available, comparison queries
+put code first and documentation second. Use at least two results for a
+comparison. With one result, implementation questions favor code and explicit
+README questions favor documentation.
+The introductory excerpt is preferred for project overviews. Other documentation
+queries favor complete term matches and relevant headings. These are English
+keyword heuristics. Mention README explicitly if a setup question misses it.
+The answer prompt treats documentation as untrusted evidence and prefers
+implementation for runtime behavior.
+
 Repository search considers eight extra fused candidates before selecting
 the requested results. For general questions, test files move down five rank
 positions and excerpts beyond the first two for a symbol move down three.
@@ -547,6 +584,34 @@ and answer generation.
 ```powershell
 python -m backend.evaluation https://github.com/nani593/software-engineering-project configs/search_cases.json --top-k 5
 ```
+
+To measure setup and overview retrieval, repeat the command with
+`configs/readme_cases.json`. Its optional `expected_section` requires an exact
+README heading match as well as a matching file. A different section from
+the same file counts as a miss.
+
+### Cross-repository retrieval regressions
+
+Set up the dedicated migrated PostgreSQL test database described above.
+Run the following from the repository root with the project dependencies.
+
+```powershell
+python -m pytest --run-integration --run-retrieval -q -s backend/test_retrieval_regression.py
+```
+
+The three network tests use GitHub and the BGE model, with no Groq calls.
+They index pinned snapshots of python-dotenv, schedule and python-slugify
+in transactions that roll back. Each of the 30 questions in
+`configs/retrieval_regressions.json` specifies a file, line and baseline
+rank with the fallback disabled. Each previous hit must retain or improve
+its top-five rank. A null rank records a prior miss and permits improvement.
+The tests check the source text as well as the line range. These cases now
+serve as regression checks. Use fresh repositories for future tuning decisions.
+
+Manual GitHub Actions CI runs include the network tests. Push and pull request
+runs keep the offline manifest checks and database tests.
+
+### Interpreting search evaluation
 
 For another indexed repository, change the URL and supply a JSON array of
 queries with expected repository-relative file paths using forward slashes.

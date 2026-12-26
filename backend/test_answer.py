@@ -53,6 +53,7 @@ def test_repository_answer_maps_ids_and_reuses_citations(monkeypatch):
     assert payload["excerpts"][2] == {
         "id": 3,
         "path": "c.py",
+        "source_type": "function",
         "symbol": "c",
         "start_line": 3,
         "end_line": 7,
@@ -237,6 +238,7 @@ def test_exact_budget_counts_utf8_escaping_separators_and_two_digit_ids():
                 {
                     "id": i,
                     "path": h.file_path,
+                    "source_type": h.chunk_type,
                     "symbol": h.name,
                     "start_line": 3,
                     "end_line": 7,

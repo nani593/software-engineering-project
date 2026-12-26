@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from backend.core.observability import trace_span, update_observation
 from backend.ingestion.embedder import CodeEmbedder
 from backend.ingestion.github_loader import normalize_repository_url
+from backend.ingestion.markdown_chunker import MAX_README_CHUNKS
 from backend.storage.retrieval import search_hybrid_code_chunks
 
 
@@ -29,8 +30,121 @@ class SearchHit:
     source_url: str | None = None
 
 
+def _query_intent(query: str) -> str:
+    """Resolve explicit source requests before broad setup vocabulary."""
+    mentions_readme = re.search(r"\breadme\b", query, re.I)
+    comparison = re.search(
+        r"\b(compare\w*|versus|vs|conflict\w*|differ\w*|match\w*|agree\w*|"
+        r"consistent|contradict\w*|behav\w*|actually|claims?)\b",
+        query,
+        re.I,
+    )
+    symbol = re.search(r"\.py\b|\w+\(|\b\w+_\w+\b", query)
+    if mentions_readme:
+        if comparison or re.search(
+            r"\b(and|against)\s+(?:the )?(code|implementation)\b", query, re.I
+        ):
+            return "mixed"
+        if re.search(
+            r"\b(according to|say\w*|describe\w*|document\w*|recommend\w*)\b",
+            query,
+            re.I,
+        ):
+            return "readme"
+        return "mixed" if symbol else "readme"
+
+    if re.search(
+        r"\b(validat\w*|enforc\w*|reject\w*|rais\w*|return\w*|internally)\b",
+        query,
+        re.I,
+    ):
+        return "code"
+    if not re.search(
+        r"\b(install\w*|setup|set up|quick ?start|get(?:ting)? started|prerequisites?|"
+        r"usage|overview|purpose|deploy\w*|configure|configuration|docker|"
+        r"api[ _]key|verify indexing|run (?:the )?tests|requirements|"
+        r"environment variables?|how to (?:run|use|start|build)|"
+        r"how (?:do|can|should) (?:i|we) (?:run|use|start|enable|build|launch)|"
+        r"what (?:is|does) (?:this|the) (?:project|repo(?:sitory)?|package|library))\b",
+        query,
+        re.I,
+    ):
+        return "code"
+    if symbol or re.search(r"\b(implement\w*|function|method|class)\b", query, re.I):
+        return "mixed"
+    return "setup"
+
+
+def _documentation_slots(query: str, top_k: int) -> int:
+    intent = _query_intent(query)
+    if intent == "mixed":
+        return min(2, top_k // 2)
+    if intent == "readme":
+        return top_k
+    return min(3, top_k) if intent == "setup" else 0
+
+
+def _rank_docs(docs, query):
+    """Break up broad vector matches using the introduction or full term coverage."""
+    if re.search(
+        r"\b(?:project overview|overview|purpose|what does (?:this|the) "
+        r"(?:project|repo(?:sitory)?|package|library) do|what is this project)\b",
+        query,
+        re.I,
+    ):
+        first = min(docs, key=lambda pair: pair[0].start_line)
+        return [first] + [pair for pair in docs if pair is not first]
+
+    def words(text):
+        return set(re.findall(r"[^\W_]{3,}", text.casefold()))
+
+    if re.search(r"\bget(?:ting)? started\b", query, re.I):
+        docs = sorted(
+            docs,
+            key=lambda pair: (
+                not re.search(
+                    r"\b(getting started|quick ?start|installation|setup)\b",
+                    pair[0].name or "",
+                    re.I,
+                )
+            ),
+        )
+    # A README question names the source, not necessarily the section.
+    topic = re.sub(
+        r"^.*?\breadme(?:\.md)?\s+(?:say|tell us|explain)\s+about\s+",
+        "",
+        query,
+        flags=re.I,
+    )
+    terms = words(topic) - set(
+        "the how what can use does this that for with without from and".split()
+    )
+
+    def priority(pair):
+        chunk = pair[0]
+        heading = words(chunk.name or "")
+        matches = heading | words(chunk.content)
+        return (terms <= matches, len(heading & terms))
+
+    # Stable sort preserves hybrid order for equal coverage.
+    return sorted(docs, key=priority, reverse=True)
+
+
 def _rank_candidates(results, query: str, top_k: int):
     """Apply bounded rank penalties, preserving raw fusion scores."""
+    docs = [r for r in results if r[0].chunk_type == "documentation"]
+    if not docs:
+        return _rank_code(results, query, top_k)
+    code = [r for r in results if r[0].chunk_type != "documentation"]
+    selected = _rank_docs(docs, query)[: _documentation_slots(query, top_k)]
+    ranked = _rank_code(code, query, top_k - len(selected))
+    # Put both kinds of evidence early, before the prompt budget can run out.
+    if ranked and selected and _query_intent(query) == "mixed":
+        return ranked[:1] + selected + ranked[1:]
+    return selected + ranked
+
+
+def _rank_code(results, query: str, top_k: int):
     test_query = re.search(
         r"\b(?:tests?|testing|pytest|fixtures?|coverage)\b|\btest_", query, re.I
     )
@@ -86,7 +200,20 @@ def search_repository(
                     repository_url=url,
                     top_k=pool_size,
                     candidate_k=max(20, pool_size),
+                    documentation=False,
                 )
+                slots = _documentation_slots(query, top_k)
+                if slots:
+                    docs = search_hybrid_code_chunks(
+                        session,
+                        query,
+                        vector,
+                        top_k=MAX_README_CHUNKS,
+                        candidate_k=MAX_README_CHUNKS,
+                        repository_url=url,
+                        documentation=True,
+                    )
+                    results = docs + results
                 update_observation(hybrid, metadata={"candidate_count": len(results)})
             with trace_span("rank-candidates"):
                 hits = [

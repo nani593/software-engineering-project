@@ -1,0 +1,200 @@
+[
+  {
+    "repository": "https://github.com/theskumar/python-dotenv",
+    "commit": "3343253353f8a1a3acef6b2563c8f9a5d3206a4c",
+    "cases": [
+      {
+        "query": "Which values disable dotenv loading?",
+        "path": "src/dotenv/main.py",
+        "line": 28,
+        "baseline_rank": 2
+      },
+      {
+        "query": "When are existing environment entries skipped instead of overwritten?",
+        "path": "src/dotenv/main.py",
+        "line": 108,
+        "baseline_rank": 4
+      },
+      {
+        "query": "How does automatic quoting decide whether a value needs quotes?",
+        "path": "src/dotenv/main.py",
+        "line": 252,
+        "baseline_rank": 1
+      },
+      {
+        "query": "Which mapping takes precedence during variable expansion when override is false?",
+        "path": "src/dotenv/main.py",
+        "line": 352,
+        "baseline_rank": 2
+      },
+      {
+        "query": "What happens if the starting path for the directory walk is missing?",
+        "path": "src/dotenv/main.py",
+        "line": 366,
+        "baseline_rank": 1
+      },
+      {
+        "query": "What does find_dotenv return when no file is found and raising is disabled?",
+        "path": "src/dotenv/main.py",
+        "line": 431,
+        "baseline_rank": 3
+      },
+      {
+        "query": "How does the parser avoid counting Windows line endings twice?",
+        "path": "src/dotenv/parser.py",
+        "line": 68,
+        "baseline_rank": 1
+      },
+      {
+        "query": "What error is raised when the reader runs out of characters?",
+        "path": "src/dotenv/parser.py",
+        "line": 99,
+        "baseline_rank": 1
+      },
+      {
+        "query": "Where are inline comments removed from unquoted values?",
+        "path": "src/dotenv/parser.py",
+        "line": 134,
+        "baseline_rank": 1
+      },
+      {
+        "query": "How does a malformed binding get marked as a parse error?",
+        "path": "src/dotenv/parser.py",
+        "line": 192,
+        "baseline_rank": 1
+      }
+    ]
+  },
+  {
+    "repository": "https://github.com/dbader/schedule",
+    "commit": "82a43db1b938d8fdf60103bd41f329e06c8d3651",
+    "cases": [
+      {
+        "query": "Which return values cause the scheduler to cancel a job?",
+        "path": "schedule/__init__.py",
+        "line": 174,
+        "baseline_rank": 5
+      },
+      {
+        "query": "In what order are runnable jobs processed?",
+        "path": "schedule/__init__.py",
+        "line": 100,
+        "baseline_rank": 1
+      },
+      {
+        "query": "Where is the delay between jobs applied when running all jobs?",
+        "path": "schedule/__init__.py",
+        "line": 120,
+        "baseline_rank": 1
+      },
+      {
+        "query": "How are jobs with a particular tag removed while keeping other jobs?",
+        "path": "schedule/__init__.py",
+        "line": 148,
+        "baseline_rank": 1
+      },
+      {
+        "query": "What happens if cancel_job is called on a job that is not scheduled?",
+        "path": "schedule/__init__.py",
+        "line": 159,
+        "baseline_rank": 1
+      },
+      {
+        "query": "How is the earliest next run chosen among jobs matching a tag?",
+        "path": "schedule/__init__.py",
+        "line": 193,
+        "baseline_rank": 1
+      },
+      {
+        "query": "What does idle_seconds return when there is no next run?",
+        "path": "schedule/__init__.py",
+        "line": 205,
+        "baseline_rank": 1
+      },
+      {
+        "query": "What is raised when a tag is not hashable?",
+        "path": "schedule/__init__.py",
+        "line": 467,
+        "baseline_rank": 1
+      },
+      {
+        "query": "Where is a random interval chosen between the lower and upper bounds?",
+        "path": "schedule/__init__.py",
+        "line": 712,
+        "baseline_rank": null
+      },
+      {
+        "query": "Is a job overdue at the exact cancellation deadline?",
+        "path": "schedule/__init__.py",
+        "line": 820,
+        "baseline_rank": 1
+      }
+    ]
+  },
+  {
+    "repository": "https://github.com/un33k/python-slugify",
+    "commit": "1993bc32d58d5ef1d4dcd3aaf740369c9671cdb2",
+    "cases": [
+      {
+        "query": "Which module is the fallback when the automatic transliteration backend cannot import unidecode?",
+        "path": "slugify/slugify.py",
+        "line": 67,
+        "baseline_rank": 2
+      },
+      {
+        "query": "How are surrogate code points handled in numeric references?",
+        "path": "slugify/slugify.py",
+        "line": 41,
+        "baseline_rank": 1
+      },
+      {
+        "query": "Which base is used to decode hexadecimal character references?",
+        "path": "slugify/slugify.py",
+        "line": 53,
+        "baseline_rank": 5
+      },
+      {
+        "query": "When can combining marks remain inside a Unicode word?",
+        "path": "slugify/slugify.py",
+        "line": 97,
+        "baseline_rank": 1
+      },
+      {
+        "query": "How does truncation account for multi-character separators in the output length?",
+        "path": "slugify/slugify.py",
+        "line": 117,
+        "baseline_rank": 2
+      },
+      {
+        "query": "What does an empty compiled regular expression mean for filtering?",
+        "path": "slugify/slugify.py",
+        "line": 174,
+        "baseline_rank": 1
+      },
+      {
+        "query": "How are invalid UTF-8 bytes handled in the modern algorithm?",
+        "path": "slugify/slugify.py",
+        "line": 204,
+        "baseline_rank": 1
+      },
+      {
+        "query": "How are stopwords normalized when lowercase is enabled?",
+        "path": "slugify/slugify.py",
+        "line": 237,
+        "baseline_rank": null
+      },
+      {
+        "query": "Where does the command line read standard input if no input words were supplied?",
+        "path": "slugify/__main__.py",
+        "line": 67,
+        "baseline_rank": null
+      },
+      {
+        "query": "How many times can the command line split a replacement rule on the arrow?",
+        "path": "slugify/__main__.py",
+        "line": 61,
+        "baseline_rank": 1
+      }
+    ]
+  }
+]

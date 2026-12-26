@@ -4,16 +4,13 @@ These tests require TEST_DATABASE_URL to point to a dedicated database whose
 name contains "test". Run them only with --run-integration.
 """
 
-import os
 import uuid
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
-from dotenv import load_dotenv
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, delete, inspect, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import delete, inspect, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -33,46 +30,7 @@ from backend.storage.retrieval import (
 
 pytestmark = pytest.mark.integration
 
-load_dotenv()
-
 TEST_REPOSITORY_PREFIX = "postgresql-test://integration/"
-
-
-def _test_database_url() -> str:
-    url = os.getenv("TEST_DATABASE_URL")
-    if not url:
-        pytest.fail(
-            "TEST_DATABASE_URL is required; configure a dedicated PostgreSQL "
-            "test database before running integration tests."
-        )
-
-    parsed = make_url(url)
-    database_name = (parsed.database or "").lower()
-    development_url = os.getenv("DATABASE_URL")
-    if "test" not in database_name:
-        pytest.fail(
-            "TEST_DATABASE_URL must target a database whose name contains 'test'."
-        )
-    if development_url and url == development_url:
-        pytest.fail("TEST_DATABASE_URL must differ from DATABASE_URL.")
-    return url
-
-
-@pytest.fixture(scope="session")
-def test_engine():
-    url = _test_database_url()
-    engine = create_engine(url, pool_pre_ping=True)
-    try:
-        with engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
-        yield engine
-    except Exception as exc:
-        pytest.fail(
-            f"PostgreSQL test database is unavailable: {exc}",
-            pytrace=False,
-        )
-    finally:
-        engine.dispose()
 
 
 @pytest.fixture
@@ -185,6 +143,32 @@ def test_index_refresh_and_search(test_engine, monkeypatch, tmp_path):
         )
         assert answer.text == "It returns 42. [1]"
         assert answer.sources == (hit,)
+
+
+def test_readme_refresh_and_candidate_isolation(test_engine, monkeypatch, tmp_path):
+    url = f"https://github.com/example/{uuid.uuid4().hex}"
+    (tmp_path / "api.py").write_text("def retry(): return 5")
+    doc = tmp_path / "README.md"
+    doc.write_text("# Setup\nInstall demo.\n" + "## Other\nretry retry retry\n" * 25)
+    monkeypatch.setattr(pipeline, "clone_repository", Mock(return_value=str(tmp_path)))
+    model = Mock(max_sequence_length=512)
+    model.model.tokenizer.return_value = {"input_ids": [1]}
+    model.embed_documents.side_effect = lambda chunks: [_embedding()] * len(chunks)
+    model.embed_query.return_value = _embedding()
+    with test_engine.connect() as connection:
+        connection.begin()
+        factory = sessionmaker(connection, join_transaction_mode="create_savepoint")
+        result = pipeline.index_repository(url, factory, embedder=model)
+        assert (result.files_indexed, result.chunks_indexed) == (2, 27)
+        code = search_repository(url, "retry", factory, embedder=model)
+        assert [h.name for h in code] == ["retry"]
+        hits = search_repository(url, "install", factory, embedder=model)
+        assert hits[0].source_url == f"{url}/blob/HEAD/README.md#L2-L2"
+        assert code[0].chunk_id in {hit.chunk_id for hit in hits}
+        doc.unlink()
+        pipeline.index_repository(url, factory, embedder=model)
+        refreshed = search_repository(url, "install", factory, embedder=model)
+        assert [h.name for h in refreshed] == ["retry"]
 
 
 def test_api_repository_lifecycle(test_engine, monkeypatch, tmp_path):
@@ -668,6 +652,75 @@ def test_keyword_retrieval_no_match_and_punctuation_only(test_session):
     assert search_code_chunks_by_keyword(
         test_session, "!!! ???", repository_url=url
     ) == []
+
+
+@pytest.mark.parametrize(
+    ("question", "source"),
+    [
+        (
+            "Where is the maximum allowed individual source file size enforced?",
+            "if path.stat().st_size > MAX_FILE_SIZE: continue",
+        ),
+        (
+            "Where are paths converted to repository-relative POSIX paths?",
+            "relative_path = path.relative_to(root).as_posix()",
+        ),
+        (
+            "How does the worker enforce the retry budget?",
+            "if retries > RETRY_BUDGET: raise TimeoutError",
+        ),
+    ],
+)
+def test_natural_language_recovers_code_outside_vector_pool(
+    test_session, question, source, monkeypatch
+):
+    url = _unique_url("lexical-fallback")
+    chunks = [
+        _chunk("unrelated", "def other(): pass"),
+        _chunk("target", source),
+        _chunk("doc", source, file_path="README.md", chunk_type="documentation"),
+    ]
+    store_repository_chunks(
+        test_session, url, "demo", chunks,
+        [_embedding(), _embedding(0, 1), _embedding()],
+    )
+    store_repository_chunks(
+        test_session, _unique_url("other"), "other",
+        [_chunk("foreign", (source + "\n") * 4)], [_embedding()],
+    )
+    test_session.commit()
+    assert not search_code_chunks_by_keyword(test_session, question, repository_url=url)
+    monkeypatch.delenv("RETRIEVAL_TERM_PAIR_FALLBACK", raising=False)
+    default_hits = search_hybrid_code_chunks(
+        test_session, question, _embedding(), top_k=2, candidate_k=1,
+        repository_url=url, documentation=False,
+    )
+    assert [c.chunk_id for c, _ in default_hits] == ["unrelated"]
+    monkeypatch.setenv("RETRIEVAL_TERM_PAIR_FALLBACK", "true")
+    hits = search_hybrid_code_chunks(
+        test_session, question, _embedding(), top_k=2, candidate_k=1,
+        repository_url=url, documentation=False,
+    )
+    assert {c.chunk_id for c, _ in hits} == {"target", "unrelated"}
+
+
+def test_ambiguous_partial_matches_do_not_change_vector_ranking(
+    test_session, monkeypatch
+):
+    monkeypatch.setenv("RETRIEVAL_TERM_PAIR_FALLBACK", "true")
+    url = _unique_url("ambiguous")
+    store_repository_chunks(
+        test_session, url, "demo",
+        [_chunk("vector", "preferred"), _chunk("a", "retry budget"),
+         _chunk("b", "retry budget")],
+        [_embedding(), _embedding(0, 1), _embedding(0, 1)],
+    )
+    test_session.commit()
+    hits = search_hybrid_code_chunks(
+        test_session, "Where is retry budget configured?", _embedding(),
+        repository_url=url, documentation=False, candidate_k=1,
+    )
+    assert [chunk.chunk_id for chunk, _ in hits] == ["vector"]
 
 
 def test_hybrid_retrieval_fuses_keyword_and_vector_results(test_session):
