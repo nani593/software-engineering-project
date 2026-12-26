@@ -7,4 +7,5 @@ backend/conftest.py
 !frontend/index.html
 !frontend/public/**
 !docker/requirements.txt
+!docker/constraints.txt
 !docker/smoke.py

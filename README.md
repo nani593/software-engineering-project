@@ -39,6 +39,11 @@ then starts one Uvicorn worker. A failed migration prevents startup. Check
 `docker compose logs --tail 100 app postgres` if startup fails. Keep regular
 database backups before upgrades. The app runs as a non-root user. The build
 context excludes local credentials, cloned repositories and test fixtures.
+The base images are pinned by digest, Python dependencies are constrained
+to the tested Linux versions in `docker/constraints.txt`, and Git and CA
+certificate packages are pinned. Upgrading requires deliberately updating
+these pins and repeating the deployment checks. Debian's repositories remain
+external dependencies, so retain the built image for reliable rollback.
 
 ### Verify indexing and generation
 
@@ -49,6 +54,22 @@ the sample index. First use needs internet access for GitHub and the BGE
 model download. The optional `--ask` flag also sends the sample question and
 retrieved code to Groq, consumes API quota and checks for source citations.
 The sample check expects PyPA's current `add_one` example.
+
+For a live browser check, use the host virtual environment and Chrome:
+`python docker/browser_smoke.py --port 8000`. This uses an isolated browser
+profile, selects the already indexed sample, searches and asks a question,
+then opens its citation. It calls the real API and consumes Groq quota.
+It requires the `websockets` package included in the tested environment.
+
+To check persistence, record the sample's repository ID from the UI or
+`GET /repositories`, then run `docker compose up -d --force-recreate --wait`.
+Confirm that the ID remains the same and rerun the sample smoke check.
+This recreates containers while retaining their named volumes. The cache
+can also be tested without downloads:
+
+```powershell
+docker compose exec -T -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 app python -c "from backend.ingestion.embedder import CodeEmbedder; print(CodeEmbedder().embed_query('add_one').shape)"
+```
 
 Run `docker compose down` to stop the stack. Named volumes preserve database
 rows and the model cache. Avoid `down -v` unless intentionally erasing both.
