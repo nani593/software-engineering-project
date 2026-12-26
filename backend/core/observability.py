@@ -68,6 +68,7 @@ def trace_span(
     *,
     metadata: Metadata | None = None,
     session_id: UUID | None = None,
+    user_id: UUID | None = None,
     as_type: ObservationType = "span",
     model_name: str | None = None,
     model_parameters: Metadata | None = None,
@@ -100,7 +101,10 @@ def trace_span(
 
             # Manual spans inherit attributes at creation, including the root.
             scope.enter_context(
-                propagate_attributes(session_id=str(session_id or uuid4()))
+                propagate_attributes(
+                    session_id=str(session_id or uuid4()),
+                    user_id=str(user_id) if user_id else None,
+                )
             )
         # The SDK's child-observation API preserves OpenTelemetry sampling and
         # the actual parent. trace_context is for joining remote traces.

@@ -13,9 +13,13 @@ const excerpt = {
   source_url: sample.url + "/blob/HEAD/demo.py#L1-L2"
 };
 let records = [sample, other], failure = "";
-const sentSessions = [];
+const sentSessions = [], sentUsers = [];
 window.fetch = async (path, options) => {
-  if (/\/(ask|search)$/.test(path)) sentSessions.push(JSON.parse(options.body).session_id);
+  if (/\/(ask|search)$/.test(path)) {
+    const body = JSON.parse(options.body);
+    sentSessions.push(body.session_id);
+    sentUsers.push(body.user_id);
+  }
   const json = data => new Response(JSON.stringify(data));
   if (path === "/health") return json({status: "ok"});
   if (path.startsWith("/repositories?")) {
@@ -103,6 +107,8 @@ window.addEventListener("load", async () => {
     type("new conversation");
     await click("send");
     check(sentSessions.at(-1) !== asks[0], "fresh session after clear");
+    check(sentUsers[0] && sentUsers.every(id => id === sentUsers[0]), "stable user");
+    check(browserUserId() === sentUsers[0], "persisted user");
     await click("refresh");
     await click("submit");
     check(!$("history").childElementCount, "refresh invalidation");
