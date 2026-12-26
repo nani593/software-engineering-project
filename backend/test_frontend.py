@@ -85,7 +85,10 @@ def test_workspace_in_browser(tmp_path, width):
                 f"http://127.0.0.1:{server.server_port}/",
             ]
             if sys.platform.startswith("linux"):
-                browser_args[1:1] = ["--disable-dev-shm-usage"]
+                browser_args[1:1] = [
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                ]
             result = subprocess.run(
                 browser_args,
                 capture_output=True,
