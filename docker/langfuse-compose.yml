@@ -2,6 +2,7 @@ name: langfuse
 
 x-langfuse-environment: &langfuse-environment
   NEXTAUTH_URL: http://localhost:3000
+  HOSTNAME: "0.0.0.0"
   DATABASE_URL: postgresql://postgres:${LANGFUSE_POSTGRES_PASSWORD:?Run docker/setup_langfuse.py}@postgres:5432/postgres
   SALT: ${LANGFUSE_SALT:?Run docker/setup_langfuse.py}
   ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?Run docker/setup_langfuse.py}

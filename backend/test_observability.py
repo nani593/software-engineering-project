@@ -30,7 +30,7 @@ def test_answer_tracing_records_metadata_and_usage_only(monkeypatch):
     span = Mock()
     client = Mock()
     client.start_observation.return_value = span
-    monkeypatch.setattr(observability, "get_client", lambda: client)
+    monkeypatch.setattr(observability, "_get_langfuse_client", lambda: client)
 
     model = Mock()
     model.invoke.return_value.content = (
@@ -47,13 +47,18 @@ def test_answer_tracing_records_metadata_and_usage_only(monkeypatch):
     )
 
     client.start_observation.assert_called_once_with(
-        name="answer-generation",
+        name="generate-answer",
         as_type="generation",
         model="openai/gpt-oss-20b",
         metadata={
+            "feature": "repository-qa",
             "provider": "groq",
             "retrieved_excerpt_count": 1,
             "prompt_budget_bytes": 2048,
+        },
+        model_parameters={
+            "temperature": 0,
+            "response_format": "json_object",
         },
     )
     span.update.assert_called_once_with(usage_details={"input": 23, "output": 4})
@@ -76,7 +81,7 @@ def test_answer_generation_does_not_trace_without_explicit_opt_in(monkeypatch):
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "public")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "secret")
     client = Mock()
-    monkeypatch.setattr(observability, "get_client", lambda: client)
+    monkeypatch.setattr(observability, "_get_langfuse_client", lambda: client)
     model = Mock()
     model.invoke.return_value.content = '{"claims":[]}'
 
@@ -92,7 +97,7 @@ def test_generation_failure_is_recorded_without_error_text(monkeypatch):
     span = Mock()
     client = Mock()
     client.start_observation.return_value = span
-    monkeypatch.setattr(observability, "get_client", lambda: client)
+    monkeypatch.setattr(observability, "_get_langfuse_client", lambda: client)
     model = Mock()
     model.invoke.side_effect = ValueError("private provider error")
 

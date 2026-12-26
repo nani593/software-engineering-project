@@ -1,11 +1,18 @@
 """Optional metadata-only Langfuse tracing for answer generation."""
 
+from __future__ import annotations
+
 import logging
 import os
 from collections.abc import Callable, Mapping
-from typing import Literal, Protocol, TypeVar
+from typing import TYPE_CHECKING, Literal, Protocol, TypeVar
 
-from langfuse import get_client
+from dotenv import load_dotenv
+
+if TYPE_CHECKING:
+    from langfuse import Langfuse
+
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -40,21 +47,29 @@ def _tracing_enabled() -> bool:
     return True
 
 
+def _get_langfuse_client() -> Langfuse:
+    from langfuse import get_client
+
+    return get_client()
+
+
 def invoke_generation(
     invoke: Callable[[], T],
     *,
     model_name: str,
     metadata: dict[str, str | int],
+    model_parameters: dict[str, str | int | float | bool] | None = None,
 ) -> T:
     """Run a generation and record only metadata and token usage."""
     if not _tracing_enabled():
         return invoke()
 
-    observation: _GenerationObservation = get_client().start_observation(
-        name="answer-generation",
+    observation: _GenerationObservation = _get_langfuse_client().start_observation(
+        name="generate-answer",
         as_type="generation",
         model=model_name,
         metadata=metadata,
+        model_parameters=model_parameters,
     )
     try:
         response = invoke()
@@ -85,4 +100,4 @@ def invoke_generation(
 
 def flush_langfuse() -> None:
     if _tracing_enabled():
-        get_client().flush()
+        _get_langfuse_client().flush()

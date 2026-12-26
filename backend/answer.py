@@ -160,9 +160,14 @@ def generate_answer(
         ),
         model_name=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
         metadata={
+            "feature": "repository-qa",
             "provider": "groq",
             "retrieved_excerpt_count": len(hits),
             "prompt_budget_bytes": prompt_budget,
+        },
+        model_parameters={
+            "temperature": 0,
+            "response_format": "json_object",
         },
     )
     try:

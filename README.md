@@ -81,9 +81,16 @@ controls or TLS.
 
 Answer generation can emit metadata-only traces to Langfuse. Tracing is
 disabled by default. When enabled, traces include the configured model,
-provider, prompt budget, number of retrieved excerpts, latency and token
-counts when provided by the model. Questions, prompts, source excerpts,
-repository URLs and generated answers are not sent to Langfuse.
+model parameters, provider, feature, prompt budget, number of retrieved
+excerpts, latency and token counts when provided by the model. Questions,
+prompts, source excerpts, repository URLs and generated answers are not sent
+to Langfuse. This means trace-based review of prompt or answer content is
+intentionally unavailable; the LangChain callback is not used because it
+captures full inputs and outputs by default.
+
+Traces use the `development` environment. Langfuse infers cost only when the
+model name and usage types match a configured price definition; add a project
+model price if `openai/gpt-oss-20b` is not recognized by the local instance.
 
 The local self-hosted deployment is a separate Compose stack. It runs Langfuse
 web and worker services with PostgreSQL, ClickHouse, MinIO and Redis. The
