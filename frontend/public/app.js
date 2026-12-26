@@ -258,7 +258,7 @@ function entry({query, data}) {
 function render() {
   const ask = mode === "ask";
   for (const tab of ["ask","search"]) $(tab).setAttribute("aria-pressed", String(tab === mode));
-  const rows = histories.get(key()) || [];
+  const rows = histories.get(key())?.rows || [];
   $("intro").hidden = !!rows.length;
   $("clear").hidden = !rows.length;
   $("heading").textContent = ask ? "Ask about " + current.name : "Find code in " + current.name;
@@ -285,18 +285,20 @@ $("composer").onsubmit = async event => {
   const query = $("input").value.trim();
   if (!query || !current || pending) return;
   const ask = mode === "ask";
-  const body = {top_k: Number($("limit").value), [ask ? "question" : "query"]: query};
+  const history = histories.get(key()) || {rows: [], sessionId: crypto.randomUUID?.()};
+  histories.set(key(), history);
+  const body = {top_k: Number($("limit").value), [ask ? "question" : "query"]: query,
+    session_id: history.sessionId};
   await run(ask ? "Looking up sources and preparing an answer…" : "Searching the index…", async () => {
     const data = await api(endpoint() + "/" + mode, mode, body, current.id);
     const row = {query, data};
     const article = entry(row);
-    const rows = histories.get(key()) || [];
+    const rows = history.rows;
     rows.push(row);
     if (rows.length > 20) {
       rows.shift();
       $("history").firstChild.remove();
     }
-    histories.set(key(), rows);
     drafts.delete(key());
     $("input").value = "";
     $("intro").hidden = true;

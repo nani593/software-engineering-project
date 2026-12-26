@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from groq import APIError, APITimeoutError, RateLimitError
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
@@ -55,14 +55,17 @@ class IndexRequest(RequestBody):
         return url
 
 
-class SearchRequest(RequestBody):
+class QueryRequest(RequestBody):
+    top_k: int = Field(default=5, ge=1, le=50)
+    session_id: UUID4 | None = Field(default=None, strict=False)
+
+
+class SearchRequest(QueryRequest):
     query: str = Field(min_length=1, max_length=4096)
-    top_k: int = Field(default=5, ge=1, le=50)
 
 
-class AskRequest(RequestBody):
+class AskRequest(QueryRequest):
     question: str = Field(min_length=1, max_length=4096)
-    top_k: int = Field(default=5, ge=1, le=50)
     prompt_budget: int = Field(default=DEFAULT_PROMPT_BUDGET, ge=1, le=65536)
 
 
@@ -256,13 +259,21 @@ def create_app(
     def search(
         repository_id: UUID, body: SearchRequest, request: Request
     ) -> list[SearchHit]:
-        with trace_span("rag-search", as_type="chain", metadata={"top_k": body.top_k}):
+        with trace_span(
+            "rag-search",
+            as_type="chain",
+            metadata={"top_k": body.top_k},
+            session_id=body.session_id,
+        ):
             return retrieve(request, repository_id, body.query, body.top_k)
 
     @api.post("/repositories/{repository_id}/ask")
     def ask(repository_id: UUID, body: AskRequest, request: Request) -> Answer:
         with trace_span(
-            "rag-ask", as_type="chain", metadata={"top_k": body.top_k}
+            "rag-ask",
+            as_type="chain",
+            metadata={"top_k": body.top_k},
+            session_id=body.session_id,
         ) as span:
             hits = retrieve(request, repository_id, body.question, body.top_k)
             result = generate_answer(

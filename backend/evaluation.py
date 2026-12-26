@@ -7,6 +7,7 @@ from math import ceil
 from pathlib import Path
 from statistics import mean
 from time import perf_counter
+from uuid import uuid4
 
 from sqlalchemy.orm import sessionmaker
 
@@ -45,11 +46,13 @@ def evaluate_repository(
 ) -> dict:
     """Measure file coverage while preserving the original chunk ranks."""
     validate_cases(cases)
+    session_id = uuid4()
     results = []
     for case_id, case in enumerate(cases, 1):
         context = (
             trace_span(
                 "retrieval-evaluation-case",
+                session_id=session_id,
                 metadata={"case_id": case_id, "top_k": top_k},
                 as_type="span",
             )

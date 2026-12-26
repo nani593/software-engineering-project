@@ -94,6 +94,7 @@ def test_opt_in_evaluation_scores_attach_to_case_span_without_query_text(monkeyp
         "url", cases, Mock(), embedder=Mock(), top_k=5, langfuse_scores=True
     )
     assert report["mean_recall"] == 0.5
+    assert started[0][1].pop("session_id").version == 4
     assert started == [
         (
             "retrieval-evaluation-case",
