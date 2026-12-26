@@ -9,3 +9,4 @@ backend/conftest.py
 !docker/requirements.txt
 !docker/constraints.txt
 !docker/smoke.py
+!docker/entrypoint.sh
