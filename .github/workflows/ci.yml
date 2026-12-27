@@ -61,36 +61,104 @@ jobs:
       - name: Run tests
         run: python -m pytest --run-integration -q
 
-      - name: Install hosted queue SDK
-        run: python -m pip install --no-cache-dir 'vercel-queue[typed]==0.11.6'
-
-      - name: Prepare isolated hosted integration database
-        run: |
-          export PGPASSWORD=ci-password
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE atlas_index_test;"
-          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector;"
-          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 -c "CREATE ROLE atlas_preview LOGIN;"
-          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 -c "CREATE ROLE atlas_indexer LOGIN PASSWORD 'ci-indexer';"
-          DATABASE_URL=postgresql+psycopg://postgres:ci-password@localhost:5432/atlas_index_test alembic upgrade head
-          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 -f deploy/vercel/index_jobs.sql
-
-      - name: Hosted deployment tests
-        env:
-          ATLAS_TEST_INDEXER_URL: postgresql+psycopg://atlas_indexer:ci-indexer@localhost:5432/atlas_index_test
-        run: python -m pytest -q deploy/vercel
-
-      - name: Validate deploy directory and JavaScript
-        run: |
-          python deploy/vercel/prepare.py "$RUNNER_TEMP/atlas-stage" --defer-model-download
-          node --check "$RUNNER_TEMP/atlas-stage/frontend/public/app.js"
-          test -f "$RUNNER_TEMP/atlas-stage/hosted_worker.py"
-          test ! -e "$RUNNER_TEMP/atlas-stage/.env"
-
       - name: Check pinned repository retrieval
         if: github.event_name == 'workflow_dispatch'
         run: >-
           python -m pytest --run-integration --run-retrieval -q -s
           -m retrieval_benchmark backend/test_retrieval_regression.py
+
+  hosted-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+        env:
+          POSTGRES_DB: atlas_index_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d atlas_index_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://atlas_preview:ci-preview@localhost:5432/atlas_index_test
+      ATLAS_TEST_PREVIEW_URL: postgresql+psycopg://atlas_preview:ci-preview@localhost:5432/atlas_index_test
+      ATLAS_TEST_INDEXER_URL: postgresql+psycopg://atlas_indexer:ci-indexer@localhost:5432/atlas_index_test
+      ATLAS_TEST_OWNER_URL: postgresql+psycopg://postgres:ci-password@localhost:5432/atlas_index_test
+      ATLAS_TEST_AUTH_DATABASE_URL: postgresql+psycopg://atlas_auth:ci-auth@localhost:5432/atlas_index_test
+      LANGFUSE_TRACING_ENABLED: "false"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install hosted dependencies in an isolated virtual environment
+        run: |
+          python -m venv "$RUNNER_TEMP/atlas-hosted-venv"
+          hosted_python="$RUNNER_TEMP/atlas-hosted-venv/bin/python"
+          "$hosted_python" -m pip install --no-cache-dir -r deploy/vercel/requirements.txt \
+            'pytest==9.2.0' 'pytest-asyncio==1.5.0' 'alembic==1.20.1'
+          "$hosted_python" -m pip check
+          echo "$RUNNER_TEMP/atlas-hosted-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare isolated hosted database and restricted runtime roles
+        run: |
+          export PGPASSWORD=ci-password
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS vector;
+          CREATE ROLE atlas_preview LOGIN PASSWORD 'ci-preview';
+          CREATE ROLE atlas_indexer LOGIN PASSWORD 'ci-indexer';
+          CREATE ROLE atlas_auth LOGIN PASSWORD 'ci-auth';
+          SQL
+          DATABASE_URL="$ATLAS_TEST_OWNER_URL" alembic upgrade head
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 <<'SQL'
+          GRANT USAGE ON SCHEMA public TO atlas_preview;
+          GRANT SELECT ON TABLE public.repositories, public.code_chunks TO atlas_preview;
+          SQL
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 --single-transaction -f deploy/vercel/ask_quota.sql
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 --single-transaction -f deploy/vercel/index_jobs.sql
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 --single-transaction -f deploy/vercel/search_quota.sql
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 --single-transaction -f deploy/vercel/auth_schema.sql
+
+      - name: Cache pinned model assets
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/atlas-model-cache
+          key: ${{ runner.os }}-atlas-model-${{ hashFiles('deploy/vercel/download_model.py') }}
+
+      - name: Stage deployment and verify model assets
+        env:
+          MODEL_CACHE_HIT: ${{ steps.model-cache.outputs.cache-hit }}
+        run: |
+          stage="$RUNNER_TEMP/atlas-stage"
+          cache="$RUNNER_TEMP/atlas-model-cache"
+          if [ "$MODEL_CACHE_HIT" = "true" ]; then
+            python deploy/vercel/prepare.py "$stage" --model-cache "$cache"
+          else
+            python deploy/vercel/prepare.py "$stage" --defer-model-download
+            python "$stage/download_model.py"
+            mkdir -p "$cache"
+            cp "$stage/model/"* "$cache/"
+          fi
+          node --check "$stage/frontend/public/app.js"
+          node --check "$stage/frontend/public/client.js"
+          test -f "$stage/hosted_worker.py"
+          test ! -e "$stage/.env"
+
+      - name: Run hosted deployment, quota and ONNX retrieval tests
+        env:
+          ATLAS_TEST_STAGE_DIR: ${{ runner.temp }}/atlas-stage
+          ATLAS_TEST_EXACT_HOSTED: "true"
+        run: python -m pytest -q deploy/vercel
 
   docker-build:
     runs-on: ubuntu-latest
