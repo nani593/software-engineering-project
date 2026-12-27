@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const histories = new Map(), drafts = new Map();
 let repos = [], current, mode = "search", action, pending;
+let hostedAskEnabled = false;
 const key = () => current.id + ":" + mode;
 const endpoint = () => "/repositories/" + current.id;
 
@@ -46,7 +47,7 @@ function notice(message = "", style = "") {
   $("notice").replaceChildren(message);
   if (style === "error") {
     const retry = element("button", "Reload list");
-    retry.onclick = () => run("Reloading…", () => load());
+    retry.onclick = () => run("Reloadingâ€¦", () => load());
     $("notice").append(retry);
   }
   $("notice").hidden = !message;
@@ -167,7 +168,7 @@ $("confirm").onsubmit = async event => {
   const url = $("url").value.trim();
   const id = current?.id;
   const path = add ? "/repositories" : endpoint() + (remove ? "" : "/refresh");
-  const message = remove ? "Removing index…" : "Indexing Python files… This can take several minutes.";
+  const message = remove ? "Removing indexâ€¦" : "Indexing Python filesâ€¦ This can take several minutes.";
   $("problem").hidden = false;
   $("problem").className = "busy";
   $("problem").textContent = message;
@@ -199,7 +200,7 @@ $("confirm").onsubmit = async event => {
     if (remove) return "Index removed.";
     const files = result.files_indexed, chunks = result.chunks_indexed;
     return "Indexed " + files + (files === 1 ? " file" : " files")
-      + " · " + chunks + (chunks === 1 ? " excerpt" : " excerpts");
+      + " Â· " + chunks + (chunks === 1 ? " excerpt" : " excerpts");
   });
 };
 
@@ -220,11 +221,11 @@ function highlight(source) {
 
 function sourcePanel(hit, index) {
   const details = element("details");
-  const title = "[" + (index + 1) + "] " + hit.file_path + ":" + hit.start_line + "–" + hit.end_line;
+  const title = "[" + (index + 1) + "] " + hit.file_path + ":" + hit.start_line + "â€“" + hit.end_line;
   const row = element("div", undefined, "row");
   row.append(element("code", [hit.parent_name,hit.name].filter(Boolean).join(".") || hit.chunk_type));
   if (hit.source_url?.startsWith("https://github.com/")) {
-    const link = element("a", "View on GitHub ↗");
+    const link = element("a", "View on GitHub â†—");
     link.href = hit.source_url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
@@ -280,8 +281,8 @@ function render() {
   $("clear").hidden = !rows.length;
   $("heading").textContent = ask ? "Ask about " + current.name : "Find code in " + current.name;
   $("subtitle").textContent = ask ? "Get answers grounded in the code, with sources you can inspect." : "Search by meaning, function name, or file path.";
-  $("input").placeholder = ask ? "Ask a question about this repository…" : "Search for a symbol or describe a behavior…";
-  $("hint").textContent = ask ? "Groq receives your question and selected excerpts. Each question stands alone." : "Hosted read-only hybrid search · Enter to search · Shift + Enter for a new line";
+  $("input").placeholder = ask ? "Ask a question about this repositoryâ€¦" : "Search for a symbol or describe a behaviorâ€¦";
+  $("hint").textContent = ask ? "Groq receives your question and public source excerpts. Preview limit: 2/minute, 20/day." : "Hosted read-only hybrid search Â· Enter to search Â· Shift + Enter for a new line";
   $("suggestions").replaceChildren();
   const prompts = ask ? ["Where does execution start?", "How are errors handled?", "How is configuration loaded?"] : ["Entry point", "Error handling", "Configuration"];
   for (const prompt of prompts) {
@@ -304,9 +305,9 @@ $("composer").onsubmit = async event => {
   const ask = mode === "ask";
   const history = histories.get(key()) || {rows: [], sessionId: crypto.randomUUID?.()};
   histories.set(key(), history);
-  const body = {top_k: Number($("limit").value), [ask ? "question" : "query"]: query,
+  const body = {top_k: ask ? Math.min(5, Number($("limit").value)) : Number($("limit").value), [ask ? "question" : "query"]: query,
     session_id: history.sessionId, user_id: traceUserId ??= browserUserId()};
-  await run(ask ? "Looking up sources and preparing an answer…" : "Searching the index…", async () => {
+  await run(ask ? "Looking up sources and preparing an answerâ€¦" : "Searching the indexâ€¦", async () => {
     const data = await api(endpoint() + "/" + mode, mode, body, current.id);
     const row = {query, data};
     const article = entry(row);
@@ -333,7 +334,7 @@ $("input").onkeydown = event => {
   }
 };
 for (const tab of ["ask","search"]) $(tab).onclick = () => {
-  if (mode === tab) return;
+  if (mode === tab || (tab === "ask" && !hostedAskEnabled)) return;
   mode = tab;
   $("input").value = drafts.get(key()) || "";
   notice();
@@ -347,5 +348,5 @@ $("dialog").oncancel = event => {
 $("cancel").onclick = () => pending ? pending.abort() : $("dialog").close();
 $("clear").onclick = () => { histories.delete(key()); render(); };
 $("menu").onclick = () => sidebar(!$("sidebar").classList.contains("open"));
-$("reload").onclick = () => run("Reloading…", () => load());
-run("Loading repositories…", () => load());
+$("reload").onclick = () => run("Reloadingâ€¦", () => load());
+run("Loading repositoriesâ€¦", () => load());

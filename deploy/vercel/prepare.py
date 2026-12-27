@@ -30,6 +30,7 @@ def prepare(
     shutil.copytree(ROOT / "frontend", target / "frontend")
     for name in (
         "app.py",
+        "hosted_ask.py",
         "download_model.py",
         "requirements.txt",
         "vercel.json",

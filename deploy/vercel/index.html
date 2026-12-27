@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Code Atlas · Repository assistant</title>
+  <title>Code Atlas Â· Repository assistant</title>
   <link rel="stylesheet" href="/ui/style.css">
   <script src="/ui/client.js" defer></script>
   <script src="/ui/app.js" defer></script>
@@ -11,18 +11,18 @@
 <body>
   <aside id="sidebar">
     <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 30 9 16 16 2 9Z" fill="#8262ed"/><path d="M2 14 16 21 30 14M2 20 16 27 30 20" fill="none" stroke="#5935c9" stroke-width="3.5" stroke-linejoin="round"/></svg>Code Atlas</div>
-    <button id="add" class="primary" hidden disabled><span>＋</span> Add repository</button>
+    <button id="add" class="primary" hidden disabled><span>ï¼‹</span> Add repository</button>
     <div class="label">Repositories <span id="count"></span></div>
     <nav id="repos" aria-label="Repositories"></nav>
-    <footer><button id="reload" title="Reload repository list"><i></i><span id="status">Connecting…</span> ↻</button><a href="/docs" target="_blank" rel="noopener">API docs ↗</a></footer>
+    <footer><button id="reload" title="Reload repository list"><i></i><span id="status">Connectingâ€¦</span> â†»</button><a href="/docs" target="_blank" rel="noopener">API docs â†—</a></footer>
   </aside>
   <main>
     <header>
-      <button id="menu" aria-label="Toggle repositories" aria-expanded="false">☰</button>
+      <button id="menu" aria-label="Toggle repositories" aria-expanded="false">â˜°</button>
       <strong id="title">Workspace</strong>
       <div id="actions" hidden>
-        <a id="github" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-        <button id="refresh" hidden disabled>↻ Refresh</button>
+        <a id="github" target="_blank" rel="noopener noreferrer">GitHub â†—</a>
+        <button id="refresh" hidden disabled>â†» Refresh</button>
         <button id="delete" class="danger" hidden disabled>Remove</button>
       </div>
     </header>
@@ -30,7 +30,7 @@
     <section id="workspace" hidden>
       <div id="toolbar">
         <div class="tabs" aria-label="Mode">
-          <button id="ask" aria-pressed="false" disabled title="Not enabled in the free preview">Ask Atlas (local only)</button>
+          <button id="ask" aria-pressed="false" disabled title="Checking availability">Ask Atlas</button>
           <button id="search" aria-pressed="true">Search code</button>
         </div>
         <button id="clear" hidden>Clear history</button>
@@ -48,7 +48,7 @@
         <textarea id="input" aria-label="Question or search query" maxlength="4096" rows="2" required></textarea>
         <div class="row">
           <label>Top results <select id="limit"><option>3</option><option selected>5</option><option>10</option><option>20</option></select></label>
-          <button class="primary" id="send" aria-label="Submit">↑</button>
+          <button class="primary" id="send" aria-label="Submit">â†‘</button>
         </div>
       </form>
       <small id="hint"></small>
@@ -56,8 +56,8 @@
     <section id="welcome" hidden>
       <img src="/ui/atlas.svg" width="260" height="173" alt="">
       <h1>Code Atlas preview</h1>
-      <p>Explore a pre-indexed public sample repository. Indexing and generation are disabled in this preview.</p>
-      <button class="primary" id="start" hidden disabled>＋ Add your first repository</button>
+      <p>Explore a pre-indexed public sample repository. Indexing is disabled in this hosted preview.</p>
+      <button class="primary" id="start" hidden disabled>ï¼‹ Add your first repository</button>
     </section>
   </main>
   <dialog id="dialog" aria-labelledby="dialogTitle">

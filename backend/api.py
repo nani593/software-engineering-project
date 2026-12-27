@@ -1,6 +1,8 @@
 """Local HTTP interface for the repository assistant."""
 
+from collections.abc import Callable
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
@@ -10,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from groq import APIError, APITimeoutError, RateLimitError
+from langchain_core.language_models import BaseChatModel
 from pydantic import UUID4, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -70,6 +73,13 @@ class AskRequest(QueryRequest):
     prompt_budget: int = Field(default=DEFAULT_PROMPT_BUDGET, ge=1, le=65536)
 
 
+@dataclass(frozen=True)
+class AskExecution:
+    top_k: int
+    prompt_budget: int
+    llm: BaseChatModel
+
+
 class RepositoryInfo(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -113,6 +123,7 @@ def create_app(
     *,
     embedder: CodeEmbedder | None = None,
     read_only_snapshot: bool = False,
+    ask_policy: Callable[[AskRequest], AskExecution] | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -280,17 +291,25 @@ def create_app(
 
     @api.post("/repositories/{repository_id}/ask")
     def ask(repository_id: UUID, body: AskRequest, request: Request) -> Answer:
+        execution = ask_policy(body) if ask_policy else None
+        top_k = execution.top_k if execution else body.top_k
+        prompt_budget = execution.prompt_budget if execution else body.prompt_budget
         with trace_span(
             "rag-ask",
             as_type="chain",
-            metadata={"top_k": body.top_k},
+            metadata={"top_k": top_k},
             session_id=body.session_id,
             user_id=body.user_id,
         ) as span:
-            hits = retrieve(request, repository_id, body.question, body.top_k)
-            result = generate_answer(
-                body.question, hits, prompt_budget=body.prompt_budget
-            )
+            hits = retrieve(request, repository_id, body.question, top_k)
+            if execution:
+                result = generate_answer(
+                    body.question, hits, prompt_budget=prompt_budget, llm=execution.llm
+                )
+            else:
+                result = generate_answer(
+                    body.question, hits, prompt_budget=prompt_budget
+                )
             update_observation(
                 span,
                 metadata={
