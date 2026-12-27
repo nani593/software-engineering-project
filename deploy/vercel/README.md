@@ -24,3 +24,5 @@ Vercel's Hobby plan, not the full local Docker stack. Validate login, health, a
 real search, and rejection of index creation/deletion/refresh and Ask calls. A
 claimable temporary Neon project expires in 72 hours if not claimed; claiming
 rotates credentials and requires updating the deployment's database secret.
+
+For a remote Hobby deployment, pass `--defer-model-download` to `prepare.py`. Vercel runs `python download_model.py` during the build to materialize and verify the pinned model instead of uploading the 127 MB model from the laptop. The model is included in the function bundle, not served publicly.
