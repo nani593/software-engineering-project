@@ -109,11 +109,20 @@ def _write_slot(request: Request):
 
 
 def create_app(
-    session_factory: sessionmaker | None = None, *, embedder: CodeEmbedder | None = None
+    session_factory: sessionmaker | None = None,
+    *,
+    embedder: CodeEmbedder | None = None,
+    read_only_snapshot: bool = False,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        engine = create_database_engine() if session_factory is None else None
+        engine = None
+        if session_factory is None:
+            engine = (
+                create_database_engine(read_only_snapshot=True)
+                if read_only_snapshot
+                else create_database_engine()
+            )
         model = embedder
         model_lock = Lock()
 

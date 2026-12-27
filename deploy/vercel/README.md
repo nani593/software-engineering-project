@@ -26,3 +26,5 @@ claimable temporary Neon project expires in 72 hours if not claimed; claiming
 rotates credentials and requires updating the deployment's database secret.
 
 For a remote Hobby deployment, pass `--defer-model-download` to `prepare.py`. Vercel runs `python download_model.py` during the build to materialize and verify the pinned model instead of uploading the 127 MB model from the laptop. The model is included in the function bundle, not served publicly.
+
+Hosted retrieval uses a read-only REPEATABLE READ transaction, which provides a consistent snapshot without requiring a parent row lock or UPDATE privileges. Local concurrent refresh behavior retains its original shared row lock.

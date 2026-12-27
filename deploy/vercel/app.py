@@ -18,7 +18,7 @@ os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
 os.environ["GIT_PYTHON_REFRESH"] = "quiet"
 from backend.api import create_app
 
-app = create_app()
+app = create_app(read_only_snapshot=True)
 _SEARCH = re.compile(r"/repositories/[0-9a-fA-F-]{36}/search")
 _REPO = re.compile(r"/repositories/[0-9a-fA-F-]{36}")
 
@@ -65,8 +65,10 @@ async def protect_preview(request: Request, call_next):
     ):
         return JSONResponse(
             {
-                "detail": ("This hosted preview is read-only; "
-                           "indexing and model calls are disabled.")
+                "detail": (
+                    "This hosted preview is read-only; "
+                    "indexing and model calls are disabled."
+                )
             },
             status_code=403,
         )

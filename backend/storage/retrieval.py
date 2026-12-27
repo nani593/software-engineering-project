@@ -179,11 +179,14 @@ def search_hybrid_code_chunks(
     # At READ COMMITTED each SELECT takes a fresh snapshot. Hold a shared
     # parent lock across both rankings while refresh takes an exclusive lock.
     if repository_url is not None:
-        repository_id = session.scalar(
-            select(Repository.id)
-            .where(Repository.url == repository_url)
-            .with_for_update(read=True)
+        repository_statement = select(Repository.id).where(
+            Repository.url == repository_url
         )
+        # Read-only REPEATABLE READ already supplies one stable snapshot, and
+        # PostgreSQL row locks require UPDATE permission even for FOR SHARE.
+        if session.info.get("atlas_read_only_snapshot") is not True:
+            repository_statement = repository_statement.with_for_update(read=True)
+        repository_id = session.scalar(repository_statement)
         if repository_id is None:
             return []
 
