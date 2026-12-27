@@ -34,6 +34,12 @@ def session_digest(token: str, epoch: str = EPOCH_A) -> bytes:
     ).digest()
 
 
+def epoch_digest(epoch: str = EPOCH_A) -> bytes:
+    return hashlib.sha256(
+        b"code-atlas/session-epoch/v1\0" + bytes.fromhex(epoch)
+    ).digest()
+
+
 def digest(token: str) -> bytes:
     return hashlib.sha256(token.encode("ascii")).digest()
 
@@ -50,7 +56,7 @@ def db(monkeypatch):
         result = MagicMock()
         result.scalar_one.return_value = True if "reserve_login()" in sql else 0
         result.scalar_one_or_none.return_value = None
-        result.one.return_value = (0, 0)
+        result.one.return_value = (0, 0, 0)
         result.rowcount = 0
         return result
 
@@ -108,6 +114,11 @@ def test_session_digest_rotates_and_is_separate_from_oauth_digest(db, monkeypatc
     rotated = [p["token"] for sql, p in calls if "token_hash = :token" in sql]
     assert rotated == [session_digest(token, EPOCH_B)] * 2
     assert original != rotated[0]
+    assert all(
+        p["epoch"] == epoch_digest(EPOCH_B)
+        for sql, p in calls
+        if "token_hash = :token" in sql
+    )
 
 
 def test_consume_is_single_conditional_delete(db):
@@ -130,6 +141,7 @@ def test_session_is_opaque_and_absolute(db):
     assert "atlas_auth_data.sessions" in insert
     assert params == {
         "token": session_digest(token),
+        "epoch": epoch_digest(),
         "account_id": 42,
         "ttl": store.SESSION_TTL_SECONDS,
     }
@@ -140,9 +152,7 @@ def test_session_is_opaque_and_absolute(db):
         "expires_at > clock_timestamp()" in s and "SELECT account_id" in s
         for s, _ in calls
     )
-    assert any(
-        "DELETE FROM atlas_auth_data.sessions WHERE token_hash" in s for s, _ in calls
-    )
+    assert any("DELETE FROM atlas_auth_data.sessions" in s for s, _ in calls)
 
 
 @pytest.mark.parametrize("value", [None, "", "short", "!" * 43, 42, True])
@@ -171,7 +181,7 @@ def test_capacity_and_storage_errors_fail_closed(db):
         result = execute(statement, params)
         if "count(*) FROM atlas_auth_data.oauth_states" in str(statement):
             result.scalar_one.return_value = store.MAX_PENDING_STATES
-        result.one.return_value = (store.MAX_SESSIONS, 0)
+        result.one.return_value = (store.MAX_SESSIONS, 0, store.MAX_SESSIONS)
         return result
 
     connection.execute.side_effect = full_capacity
@@ -183,6 +193,24 @@ def test_capacity_and_storage_errors_fail_closed(db):
     with pytest.raises(store.SessionStoreUnavailable) as raised:
         store.get_session_account("v" * 43)
     assert "sensitive details" not in str(raised.value)
+    assert not any("INSERT INTO" in sql for sql, _ in calls)
+
+
+def test_total_physical_storage_limit_does_not_delete_other_epochs(db):
+    connection, calls = db
+    execute = connection.execute.side_effect
+
+    def full_storage(statement, params=None):
+        result = execute(statement, params)
+        result.one.return_value = (0, 0, store.MAX_TOTAL_SESSION_ROWS)
+        return result
+
+    connection.execute.side_effect = full_storage
+    with pytest.raises(store.SessionStoreCapacity):
+        store.create_session(42)
+    assert any("epoch_hash = :epoch" in sql for sql, _ in calls)
+    deletes = [sql for sql, _ in calls if "DELETE FROM" in sql]
+    assert len(deletes) == 1 and "expires_at <=" in deletes[0]
     assert not any("INSERT INTO" in sql for sql, _ in calls)
 
 
@@ -244,6 +272,8 @@ def test_real_postgres_sessions_and_one_use_state(monkeypatch):
     engine = store.auth_engine()
     token = None
     new_token = None
+    seeded_tokens = []
+    legacy_token = store.new_browser_binding()
     state = store.new_browser_binding()
     binding = store.new_browser_binding()
     verifier = secrets.token_urlsafe(64)
@@ -300,18 +330,21 @@ def test_real_postgres_sessions_and_one_use_state(monkeypatch):
         with engine.begin() as connection:
             stored = connection.execute(
                 text(
-                    "SELECT token_hash FROM atlas_auth_data.sessions "
+                    "SELECT token_hash, epoch_hash FROM atlas_auth_data.sessions "
                     "WHERE token_hash=:token"
                 ),
                 {"token": session_digest(token)},
-            ).scalar_one()
-            assert bytes(stored) == session_digest(token)
+            ).one()
+            assert bytes(stored[0]) == session_digest(token)
+            assert bytes(stored[1]) == epoch_digest()
             connection.execute(
                 text(
-                    "INSERT INTO atlas_auth_data.sessions VALUES "
-                    "(:token, 123456789, clock_timestamp() - interval '1 second')"
+                    "INSERT INTO atlas_auth_data.sessions "
+                    "(token_hash, account_id, expires_at, epoch_hash) VALUES "
+                    "(:token, 123456789, "
+                    "clock_timestamp() - interval '1 second', :epoch)"
                 ),
-                {"token": session_digest(expired_token)},
+                {"token": session_digest(expired_token), "epoch": epoch_digest()},
             )
             connection.execute(
                 text(
@@ -335,11 +368,85 @@ def test_real_postgres_sessions_and_one_use_state(monkeypatch):
         assert store.consume_oauth_state(expired_state, binding) is None
         states, sessions = store.cleanup_expired()
         assert states >= 1 and sessions >= 1
-        # Rotate on role/invite changes. The previous token cannot regain
-        # authorization, even if the same account is allowed again.
+        # Explicitly model an unexpired old-schema row with a valid token hash
+        # but NULL epoch hash. The additive migration must not resurrect it.
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO atlas_auth_data.sessions "
+                    "(token_hash, account_id, expires_at) VALUES "
+                    "(:token, 123456789, clock_timestamp() + interval '1 hour')"
+                ),
+                {"token": session_digest(legacy_token)},
+            )
+            assert connection.execute(
+                text(
+                    "SELECT has_table_privilege(current_user, "
+                    "'atlas_auth_data.sessions', 'SELECT') AND "
+                    "has_table_privilege(current_user, "
+                    "'atlas_auth_data.sessions', 'INSERT') AND "
+                    "has_table_privilege(current_user, "
+                    "'atlas_auth_data.sessions', 'DELETE')"
+                )
+            ).scalar_one()
+        assert store.get_session_account(legacy_token) is None
+
+        def seed_sessions(accounts):
+            fixtures = []
+            for account in accounts:
+                seeded = store.new_browser_binding()
+                seeded_tokens.append(seeded)
+                fixtures.append(
+                    {
+                        "token": session_digest(seeded),
+                        "account": account,
+                        "epoch": epoch_digest(),
+                    }
+                )
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO atlas_auth_data.sessions "
+                        "(token_hash, account_id, expires_at, epoch_hash) VALUES "
+                        "(:token, :account, "
+                        "clock_timestamp() + interval '1 hour', :epoch)"
+                    ),
+                    fixtures,
+                )
+
+        # The current account's cap is 5 active sessions; fill it with 4 more
+        # rows before separately filling the global current-epoch 128 cap.
+        seed_sessions([123456789] * (store.MAX_SESSIONS_PER_ACCOUNT - 1))
+        with pytest.raises(store.SessionStoreCapacity):
+            store.create_session(123456789)
+        seed_sessions(
+            range(200000, 200000 + store.MAX_SESSIONS - store.MAX_SESSIONS_PER_ACCOUNT)
+        )
+        with pytest.raises(store.SessionStoreCapacity):
+            store.create_session(999999)
+
+        # Rotate on role/invite changes. All 128 old sessions become invalid,
+        # while the same account may immediately obtain a new session.
         monkeypatch.setenv("ATLAS_AUTH_SESSION_EPOCH", EPOCH_B)
-        assert store.get_session_account(token) is None
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            old_results = list(
+                executor.map(store.get_session_account, [token, *seeded_tokens])
+            )
+        assert len(old_results) == store.MAX_SESSIONS
+        assert all(result is None for result in old_results)
         new_token = store.create_session(123456789)
+        with engine.begin() as connection:
+            # No ordinary admission deleted another deployment's active rows.
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM atlas_auth_data.sessions "
+                        "WHERE epoch_hash = :epoch"
+                    ),
+                    {"epoch": epoch_digest(EPOCH_A)},
+                ).scalar_one()
+                == store.MAX_SESSIONS
+            )
         assert store.get_session_account(new_token) == 123456789
         store.revoke_session(token)
         assert store.get_session_account(token) is None

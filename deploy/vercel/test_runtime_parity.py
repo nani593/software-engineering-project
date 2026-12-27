@@ -621,6 +621,21 @@ def test_owner_auth_upgrade_preserves_phase2_data_and_is_idempotent():
                 False,
                 5,
             )
+            assert conn.execute(
+                "SELECT data_type,is_nullable FROM information_schema.columns "
+                "WHERE table_schema='atlas_auth_data' AND table_name='sessions' "
+                "AND column_name='epoch_hash'"
+            ).fetchone() == ("bytea", "YES")
+            assert conn.execute(
+                "SELECT has_table_privilege('atlas_auth', "
+                "'atlas_auth_data.sessions', 'SELECT'), "
+                "has_table_privilege('atlas_auth', "
+                "'atlas_auth_data.sessions', 'INSERT'), "
+                "has_table_privilege('atlas_auth', "
+                "'atlas_auth_data.sessions', 'DELETE'), "
+                "has_table_privilege('atlas_auth', "
+                "'atlas_auth_data.sessions', 'UPDATE')"
+            ).fetchone() == (True, True, True, False)
             # Populate the new Phase 3 counters/rows as well, to prove a second
             # apply preserves existing state instead of resetting its quotas.
             conn.execute(
@@ -640,7 +655,8 @@ def test_owner_auth_upgrade_preserves_phase2_data_and_is_idempotent():
                 "hour_count=4, minute_count=1 WHERE singleton"
             )
             conn.execute(
-                "INSERT INTO atlas_auth_data.sessions VALUES "
+                "INSERT INTO atlas_auth_data.sessions "
+                "(token_hash,account_id,expires_at) VALUES "
                 "(%s,97531,TIMESTAMPTZ '1970-01-02 00:00:00+00')",
                 (token_hash,),
             )
@@ -649,6 +665,10 @@ def test_owner_auth_upgrade_preserves_phase2_data_and_is_idempotent():
                 "(%s,%s,%s,TIMESTAMPTZ '1970-01-02 00:00:00+00')",
                 (state_hash, browser_hash, "z" * 43),
             )
+            assert conn.execute(
+                "SELECT epoch_hash FROM atlas_auth_data.sessions WHERE token_hash=%s",
+                (token_hash,),
+            ).fetchone() == (None,)
             phase3_before = phase3_snapshot(conn)
         with psycopg.connect(dsn) as conn:
             apply_auth(conn)

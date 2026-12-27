@@ -25,6 +25,7 @@ GLOBAL_LOGIN_MINUTE_LIMIT = 6
 GLOBAL_LOGIN_HOUR_LIMIT = 30
 MAX_PENDING_STATES = 128
 MAX_SESSIONS = 128
+MAX_TOTAL_SESSION_ROWS = 1024
 MAX_SESSIONS_PER_ACCOUNT = 5
 _CLEANUP_LIMIT = 128
 _STATE_LOCK = 818274452
@@ -62,15 +63,15 @@ def session_epoch() -> str:
     return epoch
 
 
-def _session_digest(token: str) -> bytes:
-    # Epoch changes revoke all earlier sessions regardless of allowlist changes.
-    # OAuth state and browser digests retain their independent domain.
-    return hashlib.sha256(
-        b"code-atlas/session/v1\0"
-        + bytes.fromhex(session_epoch())
-        + b"\0"
-        + token.encode("ascii")
+def _session_hashes(token: str) -> tuple[bytes, bytes]:
+    # Capture the epoch once, and keep token and epoch hashes domain-separated.
+    # Epoch changes revoke earlier sessions regardless of allowlist changes.
+    epoch = bytes.fromhex(session_epoch())
+    token_hash = hashlib.sha256(
+        b"code-atlas/session/v1\0" + epoch + b"\0" + token.encode("ascii")
     ).digest()
+    epoch_hash = hashlib.sha256(b"code-atlas/session-epoch/v1\0" + epoch).digest()
+    return token_hash, epoch_hash
 
 
 def _new_token() -> str:
@@ -201,7 +202,7 @@ def create_session(account_id: int) -> str:
     if type(account_id) is not int or not 0 < account_id <= 2**63 - 1:
         raise ValueError("Invalid account ID.")
     token = _new_token()
-    token_hash = _session_digest(token)
+    token_hash, epoch_hash = _session_hashes(token)
     with _transaction() as connection:
         connection.execute(
             text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": _SESSION_LOCK}
@@ -209,22 +210,32 @@ def create_session(account_id: int) -> str:
         connection.execute(text(_CLEAN_SESSIONS), {"limit": _CLEANUP_LIMIT})
         counts = connection.execute(
             text(
-                "SELECT count(*), count(*) FILTER (WHERE account_id = :account_id) "
-                "FROM atlas_auth_data.sessions"
+                "SELECT count(*) FILTER (WHERE epoch_hash = :epoch "
+                "AND expires_at > statement_timestamp()), "
+                "count(*) FILTER (WHERE epoch_hash = :epoch "
+                "AND account_id = :account_id AND expires_at > statement_timestamp()), "
+                "count(*) FROM atlas_auth_data.sessions"
             ),
-            {"account_id": account_id},
+            {"account_id": account_id, "epoch": epoch_hash},
         ).one()
-        if counts[0] >= MAX_SESSIONS or counts[1] >= MAX_SESSIONS_PER_ACCOUNT:
+        # Old epochs do not consume active allowances; a separate physical
+        # storage ceiling bounds repeated operator rotations within one TTL.
+        if (
+            counts[0] >= MAX_SESSIONS
+            or counts[1] >= MAX_SESSIONS_PER_ACCOUNT
+            or counts[2] >= MAX_TOTAL_SESSION_ROWS
+        ):
             raise SessionStoreCapacity("Authentication temporarily busy.")
         connection.execute(
             text(
                 "INSERT INTO atlas_auth_data.sessions "
-                "(token_hash, account_id, expires_at) "
+                "(token_hash, account_id, expires_at, epoch_hash) "
                 "VALUES (:token, :account_id, clock_timestamp() + "
-                "(:ttl * interval '1 second'))"
+                "(:ttl * interval '1 second'), :epoch)"
             ),
             {
                 "token": token_hash,
+                "epoch": epoch_hash,
                 "account_id": account_id,
                 "ttl": SESSION_TTL_SECONDS,
             },
@@ -236,14 +247,15 @@ def get_session_account(token: str | None) -> int | None:
     """Validate absolute expiry on every request; no refresh or sliding TTL."""
     if not _is_token(token):
         return None
-    token_hash = _session_digest(token)
+    token_hash, epoch_hash = _session_hashes(token)
     with _transaction() as connection:
         return connection.execute(
             text(
                 "SELECT account_id FROM atlas_auth_data.sessions "
-                "WHERE token_hash = :token AND expires_at > clock_timestamp()"
+                "WHERE token_hash = :token AND epoch_hash = :epoch "
+                "AND expires_at > clock_timestamp()"
             ),
-            {"token": token_hash},
+            {"token": token_hash, "epoch": epoch_hash},
         ).scalar_one_or_none()
 
 
@@ -251,11 +263,14 @@ def revoke_session(token: str | None) -> None:
     """Invalidate the server-side session at logout (idempotent)."""
     if not _is_token(token):
         return
-    token_hash = _session_digest(token)
+    token_hash, epoch_hash = _session_hashes(token)
     with _transaction() as connection:
         connection.execute(
-            text("DELETE FROM atlas_auth_data.sessions WHERE token_hash = :token"),
-            {"token": token_hash},
+            text(
+                "DELETE FROM atlas_auth_data.sessions "
+                "WHERE token_hash = :token AND epoch_hash = :epoch"
+            ),
+            {"token": token_hash, "epoch": epoch_hash},
         )
 
 

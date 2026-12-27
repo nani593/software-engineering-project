@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS atlas_auth_data.sessions (
     account_id bigint NOT NULL CHECK (account_id > 0),
     expires_at timestamptz NOT NULL
 );
+-- Additive upgrade: rows from an older release keep NULL and cannot validate.
+-- Only digests are stored; never store the operator epoch or token as plaintext.
+ALTER TABLE atlas_auth_data.sessions
+ADD COLUMN IF NOT EXISTS epoch_hash bytea CHECK (octet_length(epoch_hash) = 32);
+CREATE INDEX IF NOT EXISTS ix_auth_sessions_epoch_account
+ON atlas_auth_data.sessions (epoch_hash, account_id);
 CREATE INDEX IF NOT EXISTS ix_auth_sessions_expiry ON atlas_auth_data.sessions (expires_at);
 CREATE INDEX IF NOT EXISTS ix_auth_sessions_account ON atlas_auth_data.sessions (account_id);
 

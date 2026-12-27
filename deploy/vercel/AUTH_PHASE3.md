@@ -52,7 +52,9 @@ session when its account is no longer invited. Bind the session digest to an
 explicit unique non-secret `ATLAS_AUTH_SESSION_EPOCH` (32 lowercase hex chars).
 Rotate to a new epoch whenever the invite list changes; never reuse old epochs,
 including rollback. Stale sessions are invalid even if the user is re-invited.
-Expired rows are cleaned in bounded admission transactions.
+Expired rows are cleaned in bounded admission transactions. Only current-epoch
+sessions count toward active caps; a separate 1024-row physical cap bounds
+repeated operator epoch rotations.
 Never store GitHub access or refresh tokens for subsequent indexing.
 
 Use separate session storage and least-privilege DB access from existing
@@ -84,14 +86,17 @@ to internal queue handlers; retain idempotent job behavior.
    `ATLAS_GITHUB_ADMIN_IDS`/`ATLAS_GITHUB_VIEWER_IDS` are server-side config.
    Keep credentials in Vercel; no secret in repository, CI output or client
    script. Use the verified GitHub account ID, not mutable login names.
-6. Use a dedicated isolated staging project and its stable HTTPS hostname,
-   separate GitHub OAuth app registered to that exact callback, and an isolated
-   database. Verify the hostname points to the reviewed artifact. Unique Vercel
-   deployment URLs are for artifact identity/read-only smoke only; login and
-   callback must share the canonical host. Reject mismatched login hostnames,
-   do not widen cookies or origin checks. Test a real admin and invited viewer,
-   denied identity, expiry/replay, cancel, logout and account removal/reinvitation
-   with a new session epoch. Do not retain Basic fallback after cutover.
+6. The selected release path is local Docker and the existing production
+   project. Verify with a disposable populated PostgreSQL upgrade fixture,
+   exact hosted dependencies, local mocked OAuth tests and the owner-reviewed
+   production backup/rollback plan. Create a production-configured candidate
+   with `--prod --skip-domain`; use its unique URL for artifact and fail-closed
+   checks only, never attempt OAuth there. Owner confirms readiness for a brief
+   authentication interruption and explicit rollback choice before promotion.
+   Promote the exact candidate to the fixed production hostname, then test real
+   owner GitHub login/search/logout/relogin, viewer denial, anonymous denial
+   and epoch rotation before enabling expensive features. Reject mismatched
+   login hostnames; do not widen cookies or origin checks. No mixed auth mode.
 7. Monitor authentication failures/429s, latency, queue completion, Vercel CPU
    and Neon storage/compute. No raw source/prompt/session tokens in telemetry.
    If cutover fails, keep the last working deployment; any rollback that
@@ -106,7 +111,8 @@ Official references:
 ## Owner configuration (only after the release candidate passes CI)
 
 Do not run these steps against production during development. The operator
-reviews and runs them personally. Test first in a disposable staging project.
+reviews and runs them personally after disposable local upgrade/rollback tests
+and backup verification.
 
 1. From the reviewed Phase 3 checkout, run
    `python deploy/vercel/setup_auth.py --project-id YOUR_NEON_PROJECT_ID --apply`
@@ -121,7 +127,8 @@ reviews and runs them personally. Test first in a disposable staging project.
 2. In GitHub Settings -> Developer settings -> OAuth Apps, create a dedicated
    OAuth app with the Code Atlas HTTPS homepage and exact callback
    `https://code-atlas-sage.vercel.app/auth/callback` for the production app.
-   For an isolated staging app use a separate registered HTTPS callback.
+   Register the existing production hostname exactly; candidate URLs cannot
+   complete this OAuth callback.
    Store OAuth client ID `ATLAS_GITHUB_CLIENT_ID` as a server-side config
    value and `ATLAS_GITHUB_CLIENT_SECRET` as a sensitive Vercel variable.
    No GitHub token or private-repo scopes are needed.
@@ -140,5 +147,6 @@ reviews and runs them personally. Test first in a disposable staging project.
 
 The production domain and OAuth callbacks require an operator-controlled test.
 No live OAuth configuration or credential creation has been performed by this
-branch. Production promotion remains blocked until the end-to-end gates above
-pass and the operator confirms the cutover.
+branch. Production promotion remains blocked until local/candidate gates
+pass and the operator confirms the cutover; real OAuth verification follows
+promotion on the existing production hostname.
