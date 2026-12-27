@@ -32,3 +32,5 @@ Thumbs.db
 # Postman local workspace settings
 .postman/
 postman/
+# Optional local ONNX model assets (downloaded by deployment preparation)
+/model/

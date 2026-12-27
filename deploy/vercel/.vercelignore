@@ -1,0 +1,11 @@
+.git
+.github
+.env*
+.venv
+__pycache__
+*.pyc
+secrets
+configs
+backend/test_*.py
+backend/conftest.py
+docker
