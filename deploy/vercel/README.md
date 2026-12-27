@@ -47,18 +47,20 @@ The CI workflow also tests hosted archive limits, Python-only indexing,
 authenticated queue submission, embedded queue dispatch, and atomic snapshots
 against an isolated pgvector test database. No cloud secrets are needed for CI.
 
-The manual `CD - Vercel release candidate` workflow is restricted to the
-`deploy/free-hosting` branch and runs CI first. It then stages only deployable
-files and creates a production-configured candidate using `--skip-domain`.
+The `CD - Vercel release candidate` workflow targets `main` only. Manual
+dispatch runs CI first; automated delivery is opt-in with the repository
+variable `VERCEL_CD_ENABLED=true` and triggers only after successful push CI
+on main. It checks out the exact tested commit, stages only deployable files
+and creates a production-configured candidate using `--skip-domain`.
 Production traffic is unchanged until the candidate is smoke-tested and promoted.
-The workflow must exist on the repository default branch before GitHub permits
-manual dispatch; keep the deployment branch separate until reviewed.
+Review deployment changes through a pull request and require CI before merging.
+The workflow must be on the default branch before GitHub permits dispatch.
 
 One-time owner setup for CD (not required for direct local CLI deployments):
 create a GitHub Actions environment named `production`, add environment secret
 `VERCEL_TOKEN` (a narrowly scoped Vercel access token) and variables
 `VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` from the linked Vercel project.
-Restrict deployment branches to `deploy/free-hosting` if available.
+Restrict deployment branches to `main` if available. To enable automatically staged releases after successful main CI, add repository variable `VERCEL_CD_ENABLED=true` only after the Vercel credentials are configured. Leave it unset for manual dispatch only.
 Keep database URLs, Groq API keys and preview authentication in Vercel
 Production environment variables, not GitHub. Set `INDEX_README_ENABLED=false`
 in Vercel Production to index Python only; changes to runtime settings take
