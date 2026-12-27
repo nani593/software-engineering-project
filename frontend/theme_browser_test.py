@@ -208,7 +208,10 @@ async def browser_checks(endpoint, fixture, auth):
         assert await evaluate("localStorage.getItem('atlas.theme')===null")
         await evaluate("document.querySelector('#theme-toggle').click()")
         await workspace("light")
-        await call("Emulation.clearDeviceMetricsOverride", {})
+        await call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1280, "height": 844, "deviceScaleFactor": 1, "mobile": False},
+        )
         await wait(
             "document.querySelector('#logout').getBoundingClientRect().width > 0"
         )
