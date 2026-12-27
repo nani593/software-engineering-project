@@ -14,6 +14,8 @@ from fastapi.responses import JSONResponse
 
 os.environ.setdefault("ATLAS_ONNX_MODEL_DIR", str(Path(__file__).parent / "model"))
 os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
+# Git operations are blocked; the function runtime has no git binary.
+os.environ["GIT_PYTHON_REFRESH"] = "quiet"
 from backend.api import create_app
 
 app = create_app()
