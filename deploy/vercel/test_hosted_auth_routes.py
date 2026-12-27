@@ -19,6 +19,7 @@ TOKEN = "t" * 43
 def hosted(monkeypatch):
     values = {
         "ATLAS_AUTH_MODE": "github",
+        "ATLAS_AUTH_SESSION_EPOCH": "0123456789abcdef0123456789abcdef",
         "ATLAS_GITHUB_CLIENT_ID": "fixture-client",
         "ATLAS_GITHUB_CLIENT_SECRET": "fixture-secret",
         "ATLAS_GITHUB_CALLBACK_URL": ORIGIN + "/auth/callback",
@@ -186,24 +187,68 @@ def test_role_budget_csrf_and_spoofed_identity(hosted, monkeypatch, account_id):
     assert client.delete(base).status_code == 403
 
 
-def test_transition_is_explicit_and_requires_one_admin(hosted, monkeypatch):
+def test_mode_and_session_epoch_must_be_explicit(hosted, monkeypatch):
     _, client = hosted
-    monkeypatch.setenv("ATLAS_AUTH_MODE", "transition")
-    assert client.get("/auth/me", auth=("atlas", "test-only")).json() == {
-        "role": "admin",
-        "session": False,
-    }
-    monkeypatch.setenv("ATLAS_GITHUB_ADMIN_IDS", "42,43")
+    monkeypatch.delenv("ATLAS_AUTH_MODE")
     assert client.get("/health", auth=("atlas", "test-only")).status_code == 503
+    monkeypatch.setenv("ATLAS_AUTH_MODE", "transition")
+    assert client.get("/health", auth=("atlas", "test-only")).status_code == 503
+    monkeypatch.setenv("ATLAS_AUTH_MODE", "github")
+    monkeypatch.delenv("ATLAS_AUTH_SESSION_EPOCH")
+    assert client.get("/auth/sign-in").status_code == 503
 
 
-def test_login_rate_limit_blocks_redirect_and_sets_retry_header(hosted, monkeypatch):
+def test_login_requires_canonical_host_before_state_creation(hosted, monkeypatch):
+    mod, client = hosted
+    store = Mock()
+    monkeypatch.setattr(mod.auth.sessions, "store_oauth_state", store)
+    response = client.get("/auth/login", headers={"Host": "preview.example"})
+    assert response.status_code == 403
+    assert "set-cookie" not in response.headers
+    assert "location" not in response.headers
+    store.assert_not_called()
+
+
+def test_removed_account_revoked_and_logout_still_clears_cookie(hosted, monkeypatch):
+    mod, client = hosted
+    client.cookies.set(mod.auth.SESSION_COOKIE, TOKEN)
+    monkeypatch.setattr(mod.auth.sessions, "get_session_account", lambda token: 99)
+    revoke = Mock()
+    monkeypatch.setattr(mod.auth.sessions, "revoke_session", revoke)
+    monkeypatch.setenv("ATLAS_GITHUB_VIEWER_IDS", "")
+    response = client.get("/repositories")
+    assert response.status_code == 401
+    assert "Max-Age=0" in response.headers["set-cookie"]
+    revoke.assert_called_once_with(TOKEN)
+    client.cookies.set(mod.auth.SESSION_COOKIE, TOKEN)
+    assert (
+        client.post(
+            "/auth/logout", json={}, headers={"Origin": "https://other.example"}
+        ).status_code
+        == 403
+    )
+    response = client.post("/auth/logout", json={}, headers={"Origin": ORIGIN})
+    assert response.status_code == 204
+    assert "Max-Age=0" in response.headers["set-cookie"]
+    assert revoke.call_count == 2
+
+
+def test_static_asset_mount_has_explicit_classification(hosted, monkeypatch):
+    mod, client = hosted
+    client.cookies.set(mod.auth.SESSION_COOKIE, TOKEN)
+    monkeypatch.setattr(mod.auth.sessions, "get_session_account", lambda token: 99)
+    for asset in ("app.js", "client.js", "style.css", "atlas.svg"):
+        assert client.get(f"/ui/{asset}").status_code == 200
+    assert client.get("/ui/unknown.js").status_code == 403
+
+
+def test_login_rate_limit_blocks_redirect_without_inaccurate_retry(hosted, monkeypatch):
     mod, client = hosted
     limited = Mock(side_effect=mod.auth.sessions.SessionStoreRateLimited("limited"))
     monkeypatch.setattr(mod.auth.sessions, "store_oauth_state", limited)
     result = client.get("/auth/login")
     assert result.status_code == 429
-    assert result.headers["retry-after"] == "60"
+    assert "retry-after" not in result.headers
     assert "location" not in result.headers
     assert "set-cookie" not in result.headers
     limited.assert_called_once()
@@ -236,7 +281,9 @@ def test_actual_route_inventory_is_explicitly_classified(hosted):
         ("POST", "/hosted-index/jobs"),
         ("GET", "/hosted-index/jobs/{job_id}"),
     }
-    public = {("GET", path) for path in mod.auth.PUBLIC_AUTH_PATHS}
+    public_paths = {"/auth/sign-in", "/auth/login", "/auth/callback"}
+    assert mod.auth.PUBLIC_AUTH_PATHS == public_paths
+    public = {("GET", path) for path in public_paths}
     blocked = {
         ("GET", "/docs/oauth2-redirect"),
         ("HEAD", "/docs/oauth2-redirect"),

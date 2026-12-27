@@ -67,7 +67,6 @@ def test_shared_routes_require_authentication(method, path):
     [
         ("POST", f"/repositories/{RID}/ask"),
         ("POST", "/hosted-index/jobs"),
-        ("GET", "/hosted-index/jobs"),
         ("GET", f"/hosted-index/jobs/{JOB}"),
         ("GET", "/docs"),
         ("GET", "/openapi.json"),
@@ -88,6 +87,7 @@ def test_viewers_cannot_spend_llm_or_indexing_quota(method, path):
         ("GET", "/ui/../.env"),
         ("POST", f"/repositories/{RID}/search/"),
         ("GET", "/hosted-index/jobs/not-a-uuid"),
+        ("GET", "/hosted-index/jobs"),
         ("POST", "/admin/grant-role"),
         ("PUT", f"/repositories/{RID}"),
         ("GET", "/auth/callback"),

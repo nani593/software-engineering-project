@@ -18,10 +18,13 @@ deployment; a green CI run is necessary, not proof that a deployment is live):
 - Vercel FastAPI uses pinned BGE-small ONNX inference, the original hybrid
   retrieval logic, and Neon PostgreSQL/pgvector. The search connection uses
   repeatable-read, read-only snapshots; the worker has a different writer role.
-- Basic authentication is currently the hosted access boundary. Legacy direct
-  create, refresh, and delete endpoints are forbidden; queued indexing is the
-  only hosted write path. Keep the app invite-only. Private repositories are
-  unsupported.
+- Basic authentication is the live Phase 2 access boundary until an approved
+  Phase 3 GitHub-only release passes its cutover gates. Phase 3 candidate code
+  introduces invite-only OAuth and server-derived admin/viewer roles.
+  There are only two explicit modes: Basic compatibility or GitHub-only.
+  No dual-mode transition or automatic Basic fallback. Legacy direct create,
+  refresh and delete endpoints remain forbidden; queued indexing is the only
+  hosted write path. Private repositories are unsupported.
 - Ask uses a dedicated Groq key and durable global reservations in PostgreSQL;
   reservations happen before calling the provider and are **not refunded** on
   timeout or failure.
@@ -69,10 +72,16 @@ Current application limits:
   at most 5 MiB compressed/20 MiB expanded, 1,500 entries, 60 selected files,
   128 KiB/file, 768 KiB selected source, 300 definitions, 200 chunks and
   512 KiB chunk content. These are per-job safeguards, not a public SLA.
-- Search: the current hosted route authenticates and caps request body size;
-  an application-wide and per-principal durable search quota is a prerequisite
-  for wider invitation. Do not substitute a per-process in-memory counter on
-  serverless instances for a durable limit.
+- Search: Phase 2 Basic has authentication and request body limits. The
+  Phase 3 GitHub-only candidate adds durable admission (6/UTC minute,
+  60/UTC day globally; 3/minute and 20/day per verified account; 1,024
+  query bytes, five hits). Verify before wider invitation. Reservations
+  commit before embedding and are not refunded. Never substitute a
+  process-local counter for durable serverless admission.
+- Login: candidate limits are 6 global attempts/minute and 30/hour, 128
+  pending OAuth states with 10-minute expiry, 128 sessions overall and
+  five per account with eight-hour absolute expiry. Global login capacity
+  exhaustion may temporarily affect invited accounts; see recovery below.
 - Indexing and Ask switches default closed when credentials are absent;
   disabling `ATLAS_HOSTED_INDEX_ENABLED` or `ATLAS_HOSTED_ASK_ENABLED`
   effectively requires a newly deployed candidate with that value and verified
@@ -118,7 +127,11 @@ supported.
 | `DATABASE_URL` | Vercel Production sensitive variable | `atlas_preview`; read-only repository/chunk queries, execute scoped quota function; no direct table writes or administrative privilege |
 | `ATLAS_INGEST_DATABASE_URL` | Vercel Production sensitive variable | `atlas_indexer`; limited repository insert/update, chunk insert/delete, job status writes; no repository DELETE, schema ownership or administrative login |
 | `GROQ_API_KEY` | Vercel Production sensitive variable | dedicated free-tier model access |
-| `ATLAS_PREVIEW_PASSWORD` | Vercel Production sensitive variable | current Basic auth only; replace with approved authentication and revoke when safely retired |
+| `ATLAS_PREVIEW_PASSWORD` | Vercel sensitive variable only while Basic is explicitly enabled | retire shared access on cutover; omit from new GitHub-only config |
+| `ATLAS_AUTH_DATABASE_URL` | separate sensitive variable in each Vercel project | `atlas_auth`; sessions/state and scoped admission only; no repository data or administrative privilege |
+| `ATLAS_GITHUB_CLIENT_SECRET` | separate sensitive variable in each Vercel project | dedicated OAuth app for that environment; never share between staging and production |
+| `ATLAS_GITHUB_CLIENT_ID`, `ATLAS_GITHUB_CALLBACK_URL` | per-project server-side configuration | fixed GitHub app ID and exact HTTPS callback for that hostname |
+| `ATLAS_GITHUB_ADMIN_IDS`, `ATLAS_GITHUB_VIEWER_IDS`, `ATLAS_AUTH_SESSION_EPOCH`, `ATLAS_AUTH_MODE` | per-project server-side configuration | verified numeric invite IDs, unique non-secret epoch, explicit `basic` or `github`; never fallback |
 | `ATLAS_HOSTED_ASK_ENABLED`, `ATLAS_HOSTED_INDEX_ENABLED`, `INDEX_README_ENABLED` | Vercel Production configuration | non-secret flags; explicit true/false values |
 | `VERCEL_TOKEN` | GitHub environment `production`, secret | scope and expiry limited to authorized releases |
 | `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | GitHub environment `production`, variables | project routing metadata |
@@ -133,6 +146,29 @@ grants without displaying secret values. Before wider access, test identity
 revocation, session expiry, malicious Origin, front-end bypass, and privilege
 boundaries. Verify that a shared-password rollback cannot unintentionally
 reopen access after the transition to proper identity.
+
+### Invite changes and session revocation
+
+For **every** admin/viewer invite change (addition, removal, role change or
+re-invitation), rotate the environment's **non-secret**
+`ATLAS_AUTH_SESSION_EPOCH` to a new unique 32-character lowercase hex value.
+Generate locally:
+
+```powershell
+python -c "import secrets; print(secrets.token_hex(16))"
+```
+
+Never reuse an old epoch, even for re-adding the same account, and do not
+share epochs between staging and production. Deploy the reviewed invite
+list and fresh epoch together; old sessions must fail and currently invited
+identities must sign in again. Record change/revision and time without
+logging user identities, cookie contents or tokens. For ordinary logout,
+test cookie clearing and server-side session revocation. For suspected
+compromise, remove the account, rotate the epoch and relevant compromised
+credentials and verify all older deployments/URLs remain protected or are
+retired with owner authorization. New env values do not retroactively
+invalidate old artifacts. Never clear durable login counters, grant admin,
+relax cookie flags or switch to Basic as a revocation shortcut.
 
 ## 4. CI / source-of-truth workflow
 
@@ -180,13 +216,44 @@ vercel deploy --prod --skip-domain --yes --scope "<verified-team>" --meta "atlas
 ```
 
 Review [staging docs](https://vercel.com/kb/guide/set-up-a-staging-environment-on-vercel).
-Use the candidate's unique URL to test, not a branch/production alias that
-could point to another build. Confirm Vercel deployment protection remains
-enabled for unique deployment URLs; a staged production deployment captures
-production environment variables, including real database credentials, so it
-is not a data-isolated staging service. Until separate staging is configured:
-read-only production candidate smoke only, never refresh, delete, add a
-repository, submit a queue job or stress test a live database merely for smoke.
+Distinguish two environments:
+
+1. The **unique production candidate artifact URL** from `--prod --skip-domain`
+   has the actual Production configuration and potentially live DB. Verify
+   its exact build, deployment ID, SHA, protection and safe read-only behavior
+   on that ID/URL; do not rely on moving aliases. In GitHub-only mode the
+   fixed callback matches the stable production hostname, so a unique URL
+   cannot complete a real browser sign-in. Check artifact metadata,
+   unauthenticated denial/sign-in behavior and supported authenticated
+   read-only checks only where the deployed mode allows them. Never refresh,
+   delete, add a repo, enqueue a job, consume Ask or stress test live data
+   merely for candidate smoke.
+2. The **stable isolated staging hostname** belongs to a separate Vercel
+   project with separate Neon Free branch/project and scoped credentials.
+   Prefer a separate project with synthetic public sample data; never point
+   staging to production or copy production session/state/counters/secrets.
+   Verify free-plan headroom before provisioning. The owner creates a dedicated
+   staged GitHub OAuth app with the exact fixed
+   `https://<isolated-staging-project>.vercel.app/auth/callback` callback and
+   uses that separate stable hostname/config. Test the same reviewed commit
+   and manifest as the candidate. Distinct secrets and staging epoch; no live
+   Groq key. Default Ask disabled unless a separately approved staging test
+   credential is needed for a bounded end-to-end test.
+3. Real OAuth testing occurs in one browser on that same fixed staging HTTPS
+   hostname, through sign-in, GitHub callback, session, role/permissions,
+   search and logout. The `__Host-` cookies are host-only, Secure, root-path
+   cookies; the unique build URL and stable host have different cookie
+   origins. Do not relax Domain, Secure, HttpOnly, SameSite, Host, Origin,
+   redirect or CSRF checks, copy cookies, or use Vercel deployment protection
+   bypass as app authentication. Record exact tested staging deployment ID,
+   commit and stable hostname. Production OAuth app stays registered to the
+   stable production hostname.
+
+Owner configures staging, registrations and secrets personally; nothing in
+this runbook provisions an account or enables paid service. Production
+candidate smoke is not a substitute for an isolated real-browser staging
+test. No GitHub-only cutover until staging browser, role, provisioning and
+rollback tests pass with the reviewed release code.
 
 ## 5. Migration and backup / restore
 
@@ -221,6 +288,20 @@ Owner preflight before any schema/grant change:
   of session/identity data in developer machines or CI. Record success and
   elapsed time. Delete only the verified disposable branch after the owner
   confirms rollback requirements are satisfied.
+- For Phase 3, the owner runs reviewed `deploy/vercel/setup_auth.py`
+  provisioning **twice** against the explicit isolated staging project,
+  branch and database after reader/indexer setup. Verify successful rerun,
+  unchanged scoped grants and representative row/counter counts; no password
+  reset, duplicate objects, data erasure or expanded privilege. Use the
+  owner-authorized command from `AUTH_PHASE3.md` with staging IDs, never
+  production IDs for rehearsal. On a separate disposable loopback PostgreSQL
+  database or disposable isolated staging target, intentionally pre-create
+  an invalid over-privileged `atlas_auth` role and execute the same owner setup
+  path. It must reject invalid grants/attributes and roll back in one
+  transaction: no new auth/search objects, changed grants or counters from the
+  failed attempt. Confirm valid provisioning in a clean disposable target.
+  Preserve redacted before/after evidence. Do not weaken privilege checks or
+  test invalid roles against production.
 - If an independent backup is required by the owner, use a compatible encrypted,
   access-controlled Postgres logical dump with `pg_dump` (binary/custom format),
   then rehearse `pg_restore --exit-on-error` into a brand-new isolated database
@@ -272,7 +353,20 @@ bypass. Use header/token/cookie mechanics appropriate for the deployed mode.
 | Legacy `POST /repositories`, `POST /repositories/<id>/refresh`, `DELETE /repositories/<id>` | 403; negative-path automated tests use synthetic IDs in isolated CI; never exercise destructive verbs on live data |
 | Cross-origin queue submission | 403, no admitted job; automated in CI, not a real production write |
 | Ask / indexing | Candidate verifies capability status and negative admission tests in CI; any owner-approved live Ask smoke consumes one reservation. Actual add/refresh, quota exhaustion, expiry and recovery only on isolated staging/CI, not as routine live smoke |
-| Phase 3 auth | When implemented: unauthenticated, wrong identity, viewer vs admin, logout, expired/replayed session, OAuth state/CSRF rejection, forged client identity, and feature-flag behavior. No public write path. |
+| Phase 3 auth | Stable isolated staging: real same-host GitHub flow, invited admin/viewer, uninvited and Basic rejection, logout, expiry/replay/state, Origin/CSRF, forged identity, role changes and new epoch incl. removal/re-invitation, login/search quotas and fail-closed errors. Unique production artifact: safe unauthenticated denial and supported read-only checks; no forced unique-URL login. |
+
+### Direct GitHub-only cutover
+
+Keep the existing protected Basic release serving while building and staging
+the new version. There is no mixed-mode transition. The owner confirms
+isolated browser test evidence, candidate ID/commit, dedicated production
+OAuth app with exact stable callback, scoped auth DB provisioning, verified
+invite IDs and a fresh non-secret epoch, and is available to test the
+production flow immediately after promotion. Set `ATLAS_AUTH_MODE=github`
+and omit the Basic password from the new production candidate configuration.
+Reject Basic and fail closed on missing configuration. Do not revoke old
+access before successful cutover unnecessarily; maintain old deployments'
+protection and a separately approved recovery decision.
 
 Before promotion confirm the current stable production deployment ID,
 previous model/schema compatibility, migration review, no in-flight jobs for
@@ -284,12 +378,26 @@ promotes the tested candidate by its unique deployment ID or URL:
 vercel promote "<verified-candidate-deployment>" --scope "<verified-team>"
 ```
 
-Then check that the stable production URL resolves to the intended version
-and repeat minimal authenticated and unauthenticated health/capabilities/search
-smoke. Record previous deployment, new deployment, commit, UTC promotion
-time, migration state, flags, verification, and any known issue in the
-release record. Do not record sensitive values. If the candidate or live
-checks fail, leave the existing version in place or follow rollback.
+Then check the stable production URL resolves to the intended version.
+For GitHub-only cutover the owner tests real browser sign-in on that exact
+stable HTTPS hostname, callback, admin and invited viewer if configured,
+logout/re-login, uninvited identity denial and Basic rejection. Repeat
+minimal auth/unauthenticated health/capabilities/search smoke. Check the new
+production config excludes the obsolete Basic secret; inspect permissions,
+credential names/scopes and deployment protection of older unique URLs and
+obsolete aliases without displaying secret values. Retire shared Basic
+access via owner-approved protection/retirement of old deployments and
+credential revocation. Removing a dashboard variable alone does not revoke
+old build access; if old Basic access cannot be contained, cutover is not
+complete.
+
+Record old/new deployments, commit, UTC promotion time, migration/flags,
+staging/live verification, old deployment containment and issues. Never
+record secret values. If checks fail, stop expansion, preserve data/service
+and repair forward with tested GitHub-only code. Rollback to Basic requires
+explicit owner decision, verified prior deployment protection, credentials
+and schema compatibility, and a time-bounded private recovery plan. Never
+automatically reactivate Basic.
 
 ## 7. Job lifecycle, reliability and failure recovery
 
@@ -307,8 +415,10 @@ if the row is still queued.
 - Capture job ID from UI/API on submission and poll that same ID
   (`GET /hosted-index/jobs/<job-id>`) until terminal. Check `status`,
   `updated_at`, repository ID, commit SHA and indexed counts. On success
-  verify the subsequent sample search/citations. Do not start repeated
-  jobs to check availability.
+  verify the subsequent sample search/citations. Poll modestly (e.g. every
+  5–10s initially, then back off to 15–30s; honor provider Retry-After on
+  429/503). Stop when terminal, expired or the page is closed; no rapid or
+  repeated job submissions just to check availability.
 - A job older than six minutes without a status update is treated as expired.
   **Current caveat:** status lookup reports stale active rows as failed
   without persisting their change; expiry is persisted on the next successful
@@ -332,6 +442,24 @@ if the row is still queued.
   for pending/in-flight jobs and ensure previous deployments remain compatible
   with any schema changes. A code rollback doesn't undo successful data writes.
   Failure isolation and duplicate/late delivery regression tests are mandatory.
+
+### Login admission / session recovery
+
+A 429 on OAuth initiation is deliberate protection: honor Retry-After,
+wait for the affected global minute/hour window to reset, then try once.
+Keep an existing valid session; do not open repeated sign-in tabs. A 503
+can mean unavailable DB or bounded state/session capacity: review sanitized
+logs and dashboard usage. Expired state requires a single fresh login on
+the same hostname; wait for unused states to expire. Existing sessions can
+be logged out from their authenticated browser, and unused sessions expire
+at their eight-hour absolute TTL. If capacity is exhausted by abuse, the
+owner can restrict traffic with available free deployment protection or
+reviewed guardrails and retry once capacity resets. Never rerun setup,
+reset counters, delete active sessions, increase limits, switch to Basic
+or weaken auth to bypass exhaustion. Revoke individual sessions via logout;
+for account removal/role change use the new non-reused epoch and check old
+deployment containment. Any larger operator recovery touching stored
+sessions needs separate approval and an isolated-staging rehearsal.
 
 ## 8. Observability (privacy by default)
 
@@ -391,8 +519,11 @@ and active testing rather than high-frequency polling that consumes compute.
    established, [Vercel instant rollback](https://vercel.com/docs/instant-rollback)
    reroutes to the previous production deployment. Hobby rollback supports the
    immediately preceding production version only. Do not delete it casually.
-   Rollback retains the old build's environment values, so never roll back
-   to a revoked credential or obsolete access boundary.
+   Rollback retains the old build's environment values; never automatically
+   roll back to revoked credentials or obsolete access controls. Once GitHub
+   auth is live a previous Basic release is obsolete. Such a rollback needs
+   an explicit owner decision and time-bounded, protected recovery; there is
+   no dual-mode fallback.
    Owner may use the dashboard's Instant Rollback or:
    ```powershell
    vercel rollback "<verified-previous-deployment>" --scope "<verified-team>"
@@ -415,17 +546,26 @@ and active testing rather than high-frequency polling that consumes compute.
   remain appropriate, no paid service or unrestricted public access added.
 - [ ] Reviewed authentication mode, role/grant boundaries, session and CSRF
   negative cases; no client-controlled privilege, no direct legacy writes.
-- [ ] If schema/grants changed: snapshot/backup identifier and isolated restore
-  drill, additive migration tested/applied by owner, old code compatible,
-  active jobs accounted for, target verified.
-- [ ] Candidate ID/URL and exact commit recorded, production alias still
-  unchanged; stage protection enabled and no accidental data mutations.
-- [ ] Candidate smoke passed: denied unauthorized access, healthy response,
-  UI, expected capabilities, real bounded sample search and immutable
-  citations; actual writes/failures tested against isolated fixtures.
+- [ ] If schema/grants changed: snapshot/backup ID, isolated restore drill,
+  additive migration tested/applied by owner, old code compatible and jobs
+  accounted for. Phase 3 setup ran twice safely on staging; invalid role
+  rejected and rollback verified on separate disposable DB.
+- [ ] Candidate artifact ID/URL and exact commit recorded, production alias
+  unchanged; deployment protection and config names checked, no live writes.
+- [ ] Stable isolated staging project/hostname, separate Neon Free DB,
+  dedicated staged GitHub app and exact callback; real same-host browser
+  OAuth + role/CSRF/logout/epoch/quota negatives and bounded sample search/
+  citations passed against that commit. Unique candidate safe denial and
+  supported read-only tests passed, no cross-host cookie workaround.
+- [ ] Any invite changes generated new unique lowercase 32-hex-character
+  non-secret epoch (never reused); old sessions rejected and re-invited
+  identities require fresh login.
 - [ ] Previous known-good deployment captured and compatible; owner approved
   promotion, no automatic promotion path bypassing the gate.
-- [ ] Post-promotion stable URL, authentication, health/capabilities and
-  sample search verified; jobs and usage checked, release/incident log updated.
+- [ ] Post-promotion real stable-host OAuth, auth/health/capabilities/search
+  verified; jobs and usage checked, release log updated. GitHub-only rejects
+  Basic, obsolete password absent from new config, older alias/artifact
+  exposure contained and credential names/scopes reviewed. No automatic
+  rollback to Basic.
 - [ ] Planned features remain disabled until their security/cost and rollback
   checks pass; review outcome and next hardening work documented.

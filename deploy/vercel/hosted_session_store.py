@@ -31,6 +31,7 @@ _STATE_LOCK = 818274452
 _SESSION_LOCK = 818274453
 _URL_TOKEN = re.compile(r"[A-Za-z0-9_-]{43,128}", re.ASCII)
 _PKCE_VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}", re.ASCII)
+_SESSION_EPOCH = re.compile(r"[0-9a-f]{32}", re.ASCII)
 
 
 class SessionStoreUnavailable(RuntimeError):
@@ -51,6 +52,25 @@ def _is_token(value: object) -> bool:
 
 def _digest(value: str) -> bytes:
     return hashlib.sha256(value.encode("ascii")).digest()
+
+
+def session_epoch() -> str:
+    """Require a canonical operator-rotated, never-reused session epoch."""
+    epoch = os.getenv("ATLAS_AUTH_SESSION_EPOCH", "")
+    if _SESSION_EPOCH.fullmatch(epoch) is None:
+        raise SessionStoreUnavailable("Authentication configuration unavailable.")
+    return epoch
+
+
+def _session_digest(token: str) -> bytes:
+    # Epoch changes revoke all earlier sessions regardless of allowlist changes.
+    # OAuth state and browser digests retain their independent domain.
+    return hashlib.sha256(
+        b"code-atlas/session/v1\0"
+        + bytes.fromhex(session_epoch())
+        + b"\0"
+        + token.encode("ascii")
+    ).digest()
 
 
 def _new_token() -> str:
@@ -181,6 +201,7 @@ def create_session(account_id: int) -> str:
     if type(account_id) is not int or not 0 < account_id <= 2**63 - 1:
         raise ValueError("Invalid account ID.")
     token = _new_token()
+    token_hash = _session_digest(token)
     with _transaction() as connection:
         connection.execute(
             text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": _SESSION_LOCK}
@@ -203,7 +224,7 @@ def create_session(account_id: int) -> str:
                 "(:ttl * interval '1 second'))"
             ),
             {
-                "token": _digest(token),
+                "token": token_hash,
                 "account_id": account_id,
                 "ttl": SESSION_TTL_SECONDS,
             },
@@ -215,13 +236,14 @@ def get_session_account(token: str | None) -> int | None:
     """Validate absolute expiry on every request; no refresh or sliding TTL."""
     if not _is_token(token):
         return None
+    token_hash = _session_digest(token)
     with _transaction() as connection:
         return connection.execute(
             text(
                 "SELECT account_id FROM atlas_auth_data.sessions "
                 "WHERE token_hash = :token AND expires_at > clock_timestamp()"
             ),
-            {"token": _digest(token)},
+            {"token": token_hash},
         ).scalar_one_or_none()
 
 
@@ -229,10 +251,11 @@ def revoke_session(token: str | None) -> None:
     """Invalidate the server-side session at logout (idempotent)."""
     if not _is_token(token):
         return
+    token_hash = _session_digest(token)
     with _transaction() as connection:
         connection.execute(
             text("DELETE FROM atlas_auth_data.sessions WHERE token_hash = :token"),
-            {"token": _digest(token)},
+            {"token": token_hash},
         )
 
 

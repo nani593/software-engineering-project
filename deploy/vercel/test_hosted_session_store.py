@@ -16,6 +16,23 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from deploy.vercel import hosted_session_store as store
 
+EPOCH_A = "0123456789abcdef0123456789abcdef"
+EPOCH_B = "fedcba9876543210fedcba9876543210"
+
+
+@pytest.fixture(autouse=True)
+def session_epoch_config(monkeypatch):
+    monkeypatch.setenv("ATLAS_AUTH_SESSION_EPOCH", EPOCH_A)
+
+
+def session_digest(token: str, epoch: str = EPOCH_A) -> bytes:
+    return hashlib.sha256(
+        b"code-atlas/session/v1\0"
+        + bytes.fromhex(epoch)
+        + b"\0"
+        + token.encode("ascii")
+    ).digest()
+
 
 def digest(token: str) -> bytes:
     return hashlib.sha256(token.encode("ascii")).digest()
@@ -61,6 +78,38 @@ def test_store_oauth_state_only_persists_hashes_and_verifier(db):
     assert binding not in repr(calls)
 
 
+@pytest.mark.parametrize("epoch", [None, "", "a" * 31, "A" * 32, "z" * 32, " " * 32])
+def test_missing_or_noncanonical_session_epoch_fails_before_db(db, monkeypatch, epoch):
+    if epoch is None:
+        monkeypatch.delenv("ATLAS_AUTH_SESSION_EPOCH")
+    else:
+        monkeypatch.setenv("ATLAS_AUTH_SESSION_EPOCH", epoch)
+    token = store.new_browser_binding()
+    for operation in (
+        lambda: store.create_session(42),
+        lambda: store.get_session_account(token),
+        lambda: store.revoke_session(token),
+    ):
+        with pytest.raises(
+            store.SessionStoreUnavailable, match="configuration unavailable"
+        ):
+            operation()
+    assert db[1] == []
+
+
+def test_session_digest_rotates_and_is_separate_from_oauth_digest(db, monkeypatch):
+    _, calls = db
+    token = store.create_session(42)
+    original = next(p["token"] for sql, p in calls if "INSERT INTO" in sql)
+    assert original == session_digest(token) != digest(token)
+    monkeypatch.setenv("ATLAS_AUTH_SESSION_EPOCH", EPOCH_B)
+    store.get_session_account(token)
+    store.revoke_session(token)
+    rotated = [p["token"] for sql, p in calls if "token_hash = :token" in sql]
+    assert rotated == [session_digest(token, EPOCH_B)] * 2
+    assert original != rotated[0]
+
+
 def test_consume_is_single_conditional_delete(db):
     _, calls = db
     state, binding = store.new_browser_binding(), store.new_browser_binding()
@@ -80,7 +129,7 @@ def test_session_is_opaque_and_absolute(db):
     insert, params = next((s, p) for s, p in calls if "INSERT INTO" in s)
     assert "atlas_auth_data.sessions" in insert
     assert params == {
-        "token": digest(token),
+        "token": session_digest(token),
         "account_id": 42,
         "ttl": store.SESSION_TTL_SECONDS,
     }
@@ -194,6 +243,7 @@ def test_real_postgres_sessions_and_one_use_state(monkeypatch):
     store.auth_engine.cache_clear()
     engine = store.auth_engine()
     token = None
+    new_token = None
     state = store.new_browser_binding()
     binding = store.new_browser_binding()
     verifier = secrets.token_urlsafe(64)
@@ -253,15 +303,15 @@ def test_real_postgres_sessions_and_one_use_state(monkeypatch):
                     "SELECT token_hash FROM atlas_auth_data.sessions "
                     "WHERE token_hash=:token"
                 ),
-                {"token": digest(token)},
+                {"token": session_digest(token)},
             ).scalar_one()
-            assert bytes(stored) == digest(token)
+            assert bytes(stored) == session_digest(token)
             connection.execute(
                 text(
                     "INSERT INTO atlas_auth_data.sessions VALUES "
                     "(:token, 123456789, clock_timestamp() - interval '1 second')"
                 ),
-                {"token": digest(expired_token)},
+                {"token": session_digest(expired_token)},
             )
             connection.execute(
                 text(
@@ -285,12 +335,35 @@ def test_real_postgres_sessions_and_one_use_state(monkeypatch):
         assert store.consume_oauth_state(expired_state, binding) is None
         states, sessions = store.cleanup_expired()
         assert states >= 1 and sessions >= 1
+        # Rotate on role/invite changes. The previous token cannot regain
+        # authorization, even if the same account is allowed again.
+        monkeypatch.setenv("ATLAS_AUTH_SESSION_EPOCH", EPOCH_B)
+        assert store.get_session_account(token) is None
+        new_token = store.create_session(123456789)
+        assert store.get_session_account(new_token) == 123456789
         store.revoke_session(token)
         assert store.get_session_account(token) is None
-        store.revoke_session(token)
+        assert store.get_session_account(new_token) == 123456789
+        store.revoke_session(new_token)
+        assert store.get_session_account(new_token) is None
+        store.revoke_session(new_token)
     finally:
-        if token:
-            store.revoke_session(token)
+        # Only disposable test cleanup, never restore a former epoch.
+        with engine.begin() as connection:
+            if token:
+                connection.execute(
+                    text(
+                        "DELETE FROM atlas_auth_data.sessions WHERE token_hash=:token"
+                    ),
+                    {"token": session_digest(token, EPOCH_A)},
+                )
+            if new_token:
+                connection.execute(
+                    text(
+                        "DELETE FROM atlas_auth_data.sessions WHERE token_hash=:token"
+                    ),
+                    {"token": session_digest(new_token, EPOCH_B)},
+                )
         store.consume_oauth_state(state, binding)
         for extra_state in extra_states:
             store.consume_oauth_state(extra_state, binding)

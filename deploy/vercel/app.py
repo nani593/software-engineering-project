@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import HTTPException, Request
@@ -183,6 +184,17 @@ async def protect_preview(request: Request, call_next):
         request.state.auth_settings = settings
         origin = settings.origin
         if request.method == "GET" and path in auth.PUBLIC_AUTH_PATHS:
+            # OAuth host-only cookies must round-trip through one canonical
+            # registered callback hostname, never a deployment alias.
+            if request.url.netloc != urlsplit(origin).netloc:
+                return _error("Use the canonical sign-in hostname.", 403)
+            return auth.security_headers(await call_next(request))
+        if request.method == "POST" and path == "/auth/logout":
+            # An expired, deauthorized, or epoch-invalid cookie must be
+            # clearable safely; exact origin and JSON still required.
+            failure = _post_guard(request, origin, session=True)
+            if failure is not None:
+                return failure
             return auth.security_headers(await call_next(request))
         try:
             identity = await auth.authenticated_identity(request, settings)
@@ -192,15 +204,16 @@ async def protect_preview(request: Request, call_next):
             role, account_id = identity
             request.state.hosted_principal_id = account_id
             request.state.hosted_session = True
-        elif mode == "transition" and _basic_authenticated(request):
-            role = Role.ADMIN
-            request.state.hosted_principal_id = next(iter(settings.roles.admin_ids))
         else:
             if request.method == "GET" and path == "/":
-                return auth.security_headers(
+                response = auth.security_headers(
                     RedirectResponse("/auth/sign-in", status_code=303)
                 )
-            return _error("Sign-in required.", 401)
+            else:
+                response = _error("Sign-in required.", 401)
+            if request.cookies.get(auth.SESSION_COOKIE):
+                auth.clear_session_cookie(response)
+            return response
     else:
         if not _basic_authenticated(request):
             return _error("Preview authentication required.", 401, basic=True)

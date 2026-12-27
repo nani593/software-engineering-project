@@ -7,6 +7,7 @@ def test_preview_auth_and_mutation_guards(monkeypatch):
     from deploy.vercel.app import app
 
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://unused")
+    monkeypatch.setenv("ATLAS_AUTH_MODE", "basic")
     monkeypatch.setenv("ATLAS_PREVIEW_PASSWORD", "test-only")
     monkeypatch.delenv("ATLAS_HOSTED_ASK_ENABLED", raising=False)
     with TestClient(app) as client:
@@ -30,6 +31,7 @@ def test_preview_auth_and_mutation_guards(monkeypatch):
 def test_hosted_ask_routes_are_protected_and_quota_denied(monkeypatch):
     monkeypatch.setenv("ATLAS_ONNX_MODEL_DIR", "unused")
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://unused")
+    monkeypatch.setenv("ATLAS_AUTH_MODE", "basic")
     monkeypatch.setenv("ATLAS_PREVIEW_PASSWORD", "test-only")
     monkeypatch.setenv("ATLAS_HOSTED_ASK_ENABLED", "true")
     monkeypatch.setenv("GROQ_API_KEY", "test-only")

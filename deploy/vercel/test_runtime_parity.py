@@ -12,6 +12,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
+import psycopg
 import pytest
 from packaging.requirements import Requirement
 from sqlalchemy import create_engine, text
@@ -24,6 +25,7 @@ from backend.ingestion.embedder import CodeEmbedder
 from backend.storage.repository import store_repository_chunks
 from deploy.vercel import hosted_ask
 from deploy.vercel.download_model import ASSETS, hash_file
+from deploy.vercel.setup_auth import apply as apply_auth
 
 URL = "https://github.com/example/ci-runtime-smoke"
 SHA = "c" * 40
@@ -330,6 +332,7 @@ def test_staged_github_session_viewer_search_quota_and_logout(
     env.update(
         {
             "ATLAS_AUTH_MODE": "github",
+            "ATLAS_AUTH_SESSION_EPOCH": "0123456789abcdef0123456789abcdef",
             "ATLAS_AUTH_DATABASE_URL": _test_url(
                 "ATLAS_TEST_AUTH_DATABASE_URL", "atlas_auth"
             ),
@@ -466,3 +469,225 @@ finally:
             ).one() == (1, 1)
     finally:
         reset_quota()
+
+
+def test_owner_auth_upgrade_preserves_phase2_data_and_is_idempotent():
+    """Test the real owner-run helper on the disposable Phase 2 fixture first.
+
+    This test intentionally leaves the newly created test-only auth role and
+    schema for the subsequent hosted CI suite. No real Neon CLI is involved.
+    """
+    if os.getenv("ATLAS_TEST_PHASE2_UPGRADE") != "true":
+        pytest.skip("Run once before auth provisioning in a disposable hosted DB")
+
+    # Never call the owner helper elsewhere, even if another owner DSN is set.
+    dsn = (
+        make_url(_test_url("ATLAS_TEST_OWNER_URL", "postgres"))
+        .set(drivername="postgresql")
+        .render_as_string(hide_password=False)
+    )
+    repo_id = "b2ed941e-bc2e-4159-8432-463bceb392f5"
+    chunk_id = "e55bab22-be9a-4be9-960b-914a82aa637c"
+    job_id = "b52f7780-5bb6-4ae8-a319-51852c13f987"
+    repo_url = "https://github.com/example/phase2-upgrade-fixture"
+    token_hash = b"x" * 32
+    state_hash = b"s" * 32
+    browser_hash = b"b" * 32
+
+    def phase2_snapshot(conn):
+        return (
+            conn.execute(
+                "SELECT * FROM public.repositories WHERE id=%s", (repo_id,)
+            ).fetchone(),
+            conn.execute(
+                "SELECT * FROM public.code_chunks WHERE id=%s", (chunk_id,)
+            ).fetchone(),
+            conn.execute(
+                "SELECT * FROM atlas_hosted.index_jobs WHERE id=%s", (job_id,)
+            ).fetchone(),
+            conn.execute(
+                "SELECT * FROM atlas_hosted.ask_quota WHERE singleton"
+            ).fetchone(),
+        )
+
+    def phase3_snapshot(conn):
+        return (
+            conn.execute(
+                "SELECT * FROM atlas_hosted.search_quota_global WHERE singleton"
+            ).fetchone(),
+            conn.execute(
+                "SELECT * FROM atlas_hosted.search_quota_principal"
+                " WHERE principal_id=97531"
+            ).fetchone(),
+            conn.execute(
+                "SELECT * FROM atlas_auth_data.login_quota WHERE singleton"
+            ).fetchone(),
+            conn.execute(
+                "SELECT * FROM atlas_auth_data.sessions WHERE token_hash=%s",
+                (token_hash,),
+            ).fetchone(),
+            conn.execute(
+                "SELECT * FROM atlas_auth_data.oauth_states WHERE state_hash=%s",
+                (state_hash,),
+            ).fetchone(),
+        )
+
+    def role_metadata(conn):
+        # Compare a digest of the temporary PostgreSQL password verifier, never
+        # print the password or its verifier itself.
+        return conn.execute(
+            "SELECT oid, rolcanlogin, rolinherit, rolcreatedb, rolcreaterole, "
+            "rolsuper, rolreplication, rolbypassrls, rolconnlimit, "
+            "md5(rolpassword) FROM pg_catalog.pg_authid WHERE rolname='atlas_auth'"
+        ).fetchone()
+
+    class RollbackInvalidFixture(Exception):
+        pass
+
+    with psycopg.connect(dsn) as conn:
+        assert role_metadata(conn) is None, "A fresh Phase 2 fixture is required"
+        assert conn.execute(
+            "SELECT to_regclass('atlas_hosted.search_quota_global'), "
+            "to_regnamespace('atlas_auth_data')"
+        ).fetchone() == (None, None)
+        original_ask = conn.execute(
+            "SELECT day_bucket,minute_bucket,day_count,minute_count "
+            "FROM atlas_hosted.ask_quota WHERE singleton"
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO public.repositories(id,name,url,commit_sha) VALUES "
+            "(%s,'phase2-upgrade-fixture',%s,%s)",
+            (repo_id, repo_url, SHA),
+        )
+        conn.execute(
+            "INSERT INTO public.code_chunks("
+            "id,repository_id,chunk_id,file_path,name,chunk_type,start_line,end_line,"
+            "content,embedding) VALUES (%s,%s,'source.py:1-2','source.py','add_one',"
+            "'function',1,2,'def add_one(x): return x+1',%s::vector)",
+            (chunk_id, repo_id, "[" + ",".join(["1"] + ["0"] * 383) + "]"),
+        )
+        conn.execute(
+            "INSERT INTO atlas_hosted.index_jobs("
+            "id,repository_url,mode,status,created_at,updated_at,repository_id,"
+            "commit_sha,files_indexed,chunks_indexed) VALUES "
+            "(%s,%s,'add','succeeded',TIMESTAMPTZ '1970-01-01 00:00:00+00',"
+            "TIMESTAMPTZ '1970-01-01 00:00:00+00',%s,%s,1,1)",
+            (job_id, repo_url, repo_id, SHA),
+        )
+        conn.execute(
+            "UPDATE atlas_hosted.ask_quota SET day_bucket=DATE '1970-01-02', "
+            "minute_bucket=TIMESTAMP '1970-01-02 00:00:00', day_count=12, "
+            "minute_count=1 WHERE singleton"
+        )
+        before = phase2_snapshot(conn)
+    try:
+        # Create an intentionally invalid role only inside the outer transaction.
+        # The helper's failed nested transaction must roll back its new objects,
+        # and must neither alter nor replace the invalid existing role.
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with pytest.raises(RollbackInvalidFixture):
+                with conn.transaction():
+                    conn.execute("CREATE ROLE atlas_auth LOGIN CREATEDB")
+                    invalid_role = role_metadata(conn)
+                    with pytest.raises(
+                        psycopg.Error, match="dedicated, unprivileged login"
+                    ):
+                        with conn.transaction():
+                            apply_auth(conn)
+                    assert role_metadata(conn) == invalid_role
+                    assert conn.execute(
+                        "SELECT to_regclass('atlas_hosted.search_quota_global'), "
+                        "to_regprocedure('atlas_hosted.reserve_search(bigint)'), "
+                        "to_regnamespace('atlas_auth_data')"
+                    ).fetchone() == (None, None, None)
+                    assert phase2_snapshot(conn) == before
+                    raise RollbackInvalidFixture
+            assert role_metadata(conn) is None
+
+        # The normal owner workflow creates its narrow role and all new tables.
+        with psycopg.connect(dsn) as conn:
+            apply_auth(conn)
+        with psycopg.connect(dsn) as conn:
+            assert phase2_snapshot(conn) == before
+            first_role = role_metadata(conn)
+            assert first_role is not None and first_role[-1]
+            assert first_role[1:-1] == (
+                True,
+                False,
+                False,
+                False,
+                False,
+                False,
+                False,
+                5,
+            )
+            # Populate the new Phase 3 counters/rows as well, to prove a second
+            # apply preserves existing state instead of resetting its quotas.
+            conn.execute(
+                "UPDATE atlas_hosted.search_quota_global SET "
+                "day_bucket=DATE '1970-01-02', "
+                "minute_bucket=TIMESTAMP '1970-01-02 00:00:00', "
+                "day_count=3, minute_count=1 WHERE singleton"
+            )
+            conn.execute(
+                "INSERT INTO atlas_hosted.search_quota_principal VALUES "
+                "(97531,DATE '1970-01-02',TIMESTAMP '1970-01-02 00:00:00',3,1)"
+            )
+            conn.execute(
+                "UPDATE atlas_auth_data.login_quota SET "
+                "hour_bucket=TIMESTAMP '1970-01-02 00:00:00', "
+                "minute_bucket=TIMESTAMP '1970-01-02 00:00:00', "
+                "hour_count=4, minute_count=1 WHERE singleton"
+            )
+            conn.execute(
+                "INSERT INTO atlas_auth_data.sessions VALUES "
+                "(%s,97531,TIMESTAMPTZ '1970-01-02 00:00:00+00')",
+                (token_hash,),
+            )
+            conn.execute(
+                "INSERT INTO atlas_auth_data.oauth_states VALUES "
+                "(%s,%s,%s,TIMESTAMPTZ '1970-01-02 00:00:00+00')",
+                (state_hash, browser_hash, "z" * 43),
+            )
+            phase3_before = phase3_snapshot(conn)
+        with psycopg.connect(dsn) as conn:
+            apply_auth(conn)
+        with psycopg.connect(dsn) as conn:
+            assert role_metadata(conn) == first_role
+            assert phase2_snapshot(conn) == before
+            assert phase3_snapshot(conn) == phase3_before
+    finally:
+        # Remove only the synthetic rows created above. Keep the helper's
+        # generated role intact for the CI password fixture and following tests.
+        with psycopg.connect(dsn) as conn:
+            conn.execute("DELETE FROM atlas_hosted.index_jobs WHERE id=%s", (job_id,))
+            conn.execute("DELETE FROM public.repositories WHERE id=%s", (repo_id,))
+            conn.execute(
+                "UPDATE atlas_hosted.ask_quota SET day_bucket=%s,minute_bucket=%s,"
+                "day_count=%s,minute_count=%s WHERE singleton",
+                original_ask,
+            )
+            if conn.execute(
+                "SELECT to_regclass('atlas_hosted.search_quota_global')"
+            ).fetchone()[0]:
+                conn.execute(
+                    "DELETE FROM atlas_hosted.search_quota_principal "
+                    "WHERE principal_id=97531"
+                )
+                conn.execute(
+                    "UPDATE atlas_hosted.search_quota_global SET "
+                    "day_count=0,minute_count=0 WHERE singleton"
+                )
+            if conn.execute("SELECT to_regnamespace('atlas_auth_data')").fetchone()[0]:
+                conn.execute(
+                    "DELETE FROM atlas_auth_data.sessions WHERE token_hash=%s",
+                    (token_hash,),
+                )
+                conn.execute(
+                    "DELETE FROM atlas_auth_data.oauth_states WHERE state_hash=%s",
+                    (state_hash,),
+                )
+                conn.execute(
+                    "UPDATE atlas_auth_data.login_quota SET "
+                    "hour_count=0,minute_count=0 WHERE singleton"
+                )

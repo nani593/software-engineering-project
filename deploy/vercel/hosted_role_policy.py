@@ -39,7 +39,7 @@ _SHARED_READ = frozenset(
         "/ui/atlas.svg",
     }
 )
-_ADMIN_READ = frozenset({"/docs", "/openapi.json", "/hosted-index/jobs"})
+_ADMIN_READ = frozenset({"/docs", "/openapi.json"})
 
 
 def _valid_account_id(value: object) -> bool:

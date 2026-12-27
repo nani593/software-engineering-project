@@ -42,6 +42,7 @@ def test_hosted_job_api_authentication_and_queue_handoff(monkeypatch):
     monkeypatch.setenv("ATLAS_HOSTED_INDEX_ENABLED", "true")
     monkeypatch.setenv("ATLAS_INGEST_DATABASE_URL", "postgresql://unused")
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://unused")
+    monkeypatch.setenv("ATLAS_AUTH_MODE", "basic")
     monkeypatch.setenv("ATLAS_PREVIEW_PASSWORD", "test-only")
     monkeypatch.setenv("ATLAS_ONNX_MODEL_DIR", "unused")
     mod = importlib.import_module("deploy.vercel.app")

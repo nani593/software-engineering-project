@@ -1,4 +1,4 @@
-"""GitHub-only authentication, with an explicit temporary Basic transition."""
+"""GitHub-only authentication or explicitly selected legacy Basic preview."""
 
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ class AuthSettings:
 
 
 def auth_mode() -> str:
-    mode = os.getenv("ATLAS_AUTH_MODE", "basic").strip()
-    if mode not in {"basic", "transition", "github"}:
+    mode = os.getenv("ATLAS_AUTH_MODE", "").strip()
+    if mode not in {"basic", "github"}:
         raise ValueError("Invalid hosted authentication mode.")
     return mode
 
@@ -69,8 +69,10 @@ def auth_settings() -> AuthSettings:
     )
     if not os.getenv("ATLAS_AUTH_DATABASE_URL", "").strip():
         raise ValueError("Authentication database not configured.")
-    if auth_mode() == "transition" and len(roles.admin_ids) != 1:
-        raise ValueError("Transition mode requires exactly one admin.")
+    try:
+        sessions.session_epoch()
+    except sessions.SessionStoreUnavailable as exc:
+        raise ValueError("Authentication session epoch unavailable.") from exc
     parts = urlsplit(oauth.callback_url)
     return AuthSettings(oauth, roles, f"{parts.scheme}://{parts.netloc}")
 
@@ -87,6 +89,13 @@ def unavailable() -> JSONResponse:
     return security_headers(
         JSONResponse({"detail": "Authentication service unavailable."}, status_code=503)
     )
+
+
+def clear_session_cookie(response: Response) -> Response:
+    response.delete_cookie(
+        SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax"
+    )
+    return response
 
 
 def _clear_binding(response: Response) -> None:
@@ -120,7 +129,10 @@ async def authenticated_identity(
     if account_id is None:
         return None
     role = settings.roles.role_for(account_id)
-    return (role, account_id) if role else None
+    if role is None:
+        await run_in_threadpool(sessions.revoke_session, token)
+        return None
+    return role, account_id
 
 
 @ROUTER.get("/auth/sign-in", include_in_schema=False)
@@ -138,9 +150,8 @@ def start_login(request: Request):
     except sessions.SessionStoreRateLimited:
         return security_headers(
             JSONResponse(
-                {"detail": "Login attempt limit reached. Try again later."},
+                {"detail": "Login minute/hour limit reached. Try again later."},
                 status_code=429,
-                headers={"Retry-After": "60"},
             )
         )
     except (sessions.SessionStoreUnavailable, sessions.SessionStoreCapacity):
@@ -211,8 +222,6 @@ def logout(request: Request):
     except sessions.SessionStoreUnavailable:
         return unavailable()
     response = Response(status_code=204)
-    response.delete_cookie(
-        SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="lax"
-    )
+    clear_session_cookie(response)
     _clear_binding(response)
     return security_headers(response)

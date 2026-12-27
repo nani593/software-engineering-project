@@ -30,8 +30,8 @@ self-registration to Code Atlas.
 
 The pure policy in `hosted_role_policy.py` is wired into hosted middleware in
 this feature branch. Public login/callback endpoints use a separate explicit
-allowlist. The existing shared-password behavior is retained only in basic
-mode or explicit temporary transition mode; production remains unchanged.
+allowlist. The existing shared-password behavior is retained only in explicitly selected
+basic mode. There is no dual-mode fallback; production remains unchanged.
 
 ## Session implementation
 
@@ -47,8 +47,12 @@ exposing tokens. Restrict callback URLs to registered, fixed origin; never
 follow a request-provided redirect or host header. Apply exact same-origin
 checks and JSON/body limits to all costly POST routes before AI work.
 Protect unsafe requests against CSRF; logout must be a POST and clear the
-session. Re-evaluate allowlist roles on every authenticated request to make
-role removals effective; expire sessions and periodically remove stale rows.
+session. Re-evaluate allowlist roles on every authenticated request and revoke a
+session when its account is no longer invited. Bind the session digest to an
+explicit unique non-secret `ATLAS_AUTH_SESSION_EPOCH` (32 lowercase hex chars).
+Rotate to a new epoch whenever the invite list changes; never reuse old epochs,
+including rollback. Stale sessions are invalid even if the user is re-invited.
+Expired rows are cleaned in bounded admission transactions.
 Never store GitHub access or refresh tokens for subsequent indexing.
 
 Use separate session storage and least-privilege DB access from existing
@@ -80,12 +84,14 @@ to internal queue handlers; retain idempotent job behavior.
    `ATLAS_GITHUB_ADMIN_IDS`/`ATLAS_GITHUB_VIEWER_IDS` are server-side config.
    Keep credentials in Vercel; no secret in repository, CI output or client
    script. Use the verified GitHub account ID, not mutable login names.
-6. For real OAuth verification use a registered, fixed staging callback;
-   avoid mismatched candidate vs production domain callbacks. If necessary,
-   deploy a reviewed explicit transition mode with the old protected preview
-   still usable, test actual OAuth at the stable URL, then build and promote a
-   new GitHub-only release. No silent fallback to Basic in GitHub-only mode.
-   Do not enable OAuth mode before configuration and smoke tests pass.
+6. Use a dedicated isolated staging project and its stable HTTPS hostname,
+   separate GitHub OAuth app registered to that exact callback, and an isolated
+   database. Verify the hostname points to the reviewed artifact. Unique Vercel
+   deployment URLs are for artifact identity/read-only smoke only; login and
+   callback must share the canonical host. Reject mismatched login hostnames,
+   do not widen cookies or origin checks. Test a real admin and invited viewer,
+   denied identity, expiry/replay, cancel, logout and account removal/reinvitation
+   with a new session epoch. Do not retain Basic fallback after cutover.
 7. Monitor authentication failures/429s, latency, queue completion, Vercel CPU
    and Neon storage/compute. No raw source/prompt/session tokens in telemetry.
    If cutover fails, keep the last working deployment; any rollback that
@@ -122,11 +128,12 @@ reviews and runs them personally. Test first in a disposable staging project.
 3. Set non-secret configuration `ATLAS_GITHUB_CALLBACK_URL` to the registered
    callback, `ATLAS_GITHUB_ADMIN_IDS` to the verified numeric owner ID, and
    optionally `ATLAS_GITHUB_VIEWER_IDS` to comma-separated invited account IDs.
-   `ATLAS_AUTH_MODE=basic` preserves the current preview. Explicit
-   `transition` mode requires one admin and accepts the existing Basic login
-   temporarily, with the new search quota. After real user login and logout
-   have been verified, switch to `github` and deploy the tested release.
-   GitHub-only mode must reject Basic credentials, including if settings fail.
+   Set explicit non-secret `ATLAS_AUTH_SESSION_EPOCH` to a new 32-character
+   lowercase hex identifier (e.g. Python `uuid.uuid4().hex`), never reuse
+   one after a role change or rollback. Set `ATLAS_AUTH_MODE=github` only for
+   the reviewed OAuth staging/cutover release. `ATLAS_AUTH_MODE=basic` is an
+   explicitly selected compatibility mode, not a default. Missing/invalid
+   configuration fails closed. Do not use or reintroduce mixed-mode access.
 4. Once the GitHub-only release is proven, remove the obsolete Basic secret
    from the *new* production deployment configuration. Keep rollback policy
    explicit, with no silent re-enabling of shared-password access.
@@ -134,4 +141,4 @@ reviews and runs them personally. Test first in a disposable staging project.
 The production domain and OAuth callbacks require an operator-controlled test.
 No live OAuth configuration or credential creation has been performed by this
 branch. Production promotion remains blocked until the end-to-end gates above
-pass and the operator confirms the transition.
+pass and the operator confirms the cutover.

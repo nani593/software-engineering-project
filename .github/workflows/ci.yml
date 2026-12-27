@@ -90,6 +90,7 @@ jobs:
       ATLAS_TEST_INDEXER_URL: postgresql+psycopg://atlas_indexer:ci-indexer@localhost:5432/atlas_index_test
       ATLAS_TEST_OWNER_URL: postgresql+psycopg://postgres:ci-password@localhost:5432/atlas_index_test
       ATLAS_TEST_AUTH_DATABASE_URL: postgresql+psycopg://atlas_auth:ci-auth@localhost:5432/atlas_index_test
+      ATLAS_AUTH_SESSION_EPOCH: "0123456789abcdef0123456789abcdef"
       LANGFUSE_TRACING_ENABLED: "false"
     steps:
       - name: Check out source
@@ -109,14 +110,13 @@ jobs:
           "$hosted_python" -m pip check
           echo "$RUNNER_TEMP/atlas-hosted-venv/bin" >> "$GITHUB_PATH"
 
-      - name: Prepare isolated hosted database and restricted runtime roles
+      - name: Prepare isolated Phase 2 database and restricted runtime roles
         run: |
           export PGPASSWORD=ci-password
           psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 <<'SQL'
           CREATE EXTENSION IF NOT EXISTS vector;
           CREATE ROLE atlas_preview LOGIN PASSWORD 'ci-preview';
           CREATE ROLE atlas_indexer LOGIN PASSWORD 'ci-indexer';
-          CREATE ROLE atlas_auth LOGIN PASSWORD 'ci-auth';
           SQL
           DATABASE_URL="$ATLAS_TEST_OWNER_URL" alembic upgrade head
           psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 <<'SQL'
@@ -125,8 +125,18 @@ jobs:
           SQL
           psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 --single-transaction -f deploy/vercel/ask_quota.sql
           psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 --single-transaction -f deploy/vercel/index_jobs.sql
-          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 --single-transaction -f deploy/vercel/search_quota.sql
-          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 --single-transaction -f deploy/vercel/auth_schema.sql
+
+      - name: Verify real owner-run Phase 2 upgrade and idempotence
+        env:
+          ATLAS_TEST_PHASE2_UPGRADE: "true"
+        run: >-
+          python -m pytest -q
+          deploy/vercel/test_runtime_parity.py::test_owner_auth_upgrade_preserves_phase2_data_and_is_idempotent
+
+      - name: Configure disposable auth role password for runtime tests
+        run: |
+          PGPASSWORD=ci-password psql -h localhost -U postgres -d atlas_index_test \
+            -v ON_ERROR_STOP=1 -c "ALTER ROLE atlas_auth PASSWORD 'ci-auth';"
 
       - name: Cache pinned model assets
         id: model-cache

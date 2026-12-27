@@ -190,12 +190,14 @@ $("confirm").onsubmit = async event => {
     }
     $("dialog").close();
     const started = Date.now();
+    let pollInterval = 3000;
     while (["queued", "running"].includes(job.status)) {
       indexProgress(job);
       if (pending.signal.aborted || Date.now() - started > 360000) {
         throw Error("Stopped waiting. The background job may still finish; reload the repository list later.");
       }
-      await new Promise(resolve => setTimeout(resolve, 3000));
+      await new Promise(resolve => setTimeout(resolve, pollInterval));
+      pollInterval = Math.min(15000, Math.round(pollInterval * 1.6));
       if (pending.signal.aborted) throw Error("Stopped waiting. The job may still finish.");
       job = await requestJob("/hosted-index/jobs/" + job.id);
     }
