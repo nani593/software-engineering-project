@@ -1,6 +1,9 @@
 """End-to-end hosted auth route tests using an isolated mocked identity provider."""
 
+import base64
+import hashlib
 import importlib
+import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -303,3 +306,69 @@ def test_actual_route_inventory_is_explicitly_classified(hosted):
             (method, template) in shared | admin
         )
         assert not mod.is_authorized(None, method, path)
+
+
+def test_sign_in_styles_and_script_are_hash_restricted(hosted):
+    _, client = hosted
+    page = client.get("/auth/sign-in")
+    failed = client.get("/auth/callback")
+    assert page.status_code == 200 and failed.status_code == 403
+    for response in (page, failed):
+        csp = response.headers["content-security-policy"]
+        assert "default-src 'none'" in csp
+        assert "frame-ancestors 'none'" in csp
+        assert "'unsafe-inline'" not in csp
+        for tag, directive in (("style", "style-src"), ("script", "script-src")):
+            content = re.search(
+                rf"<{tag}>(.*?)</{tag}>", response.text, re.DOTALL
+            ).group(1)
+            encoded = base64.b64encode(
+                hashlib.sha256(content.encode("utf-8")).digest()
+            ).decode("ascii")
+            assert f"{directive} 'sha256-{encoded}'" in csp
+        assert 'href="/auth/login"' in response.text
+        assert 'aria-label="Dark mode"' in response.text
+        assert "Welcome to Code Atlas" in response.text
+        assert "/ui/" not in response.text  # No public workspace assets required.
+    assert 'role="alert"' not in page.text
+    assert 'role="alert"' in failed.text
+
+
+def test_sign_in_redirects_only_valid_invited_session(hosted, monkeypatch):
+    mod, client = hosted
+    account = Mock(return_value=42)
+    revoke = Mock()
+    monkeypatch.setattr(mod.auth.sessions, "get_session_account", account)
+    monkeypatch.setattr(mod.auth.sessions, "revoke_session", revoke)
+
+    assert client.get("/auth/sign-in").status_code == 200
+    account.assert_not_called()
+    client.cookies.set(mod.auth.SESSION_COOKIE, TOKEN)
+    result = client.get("/auth/sign-in")
+    assert result.status_code == 303 and result.headers["location"] == "/"
+    account.assert_called_once_with(TOKEN)
+    revoke.assert_not_called()
+
+    account.return_value = None
+    result = client.get("/auth/sign-in")
+    assert result.status_code == 200
+    assert "location" not in result.headers
+    assert "Max-Age=0" in result.headers["set-cookie"]
+
+    client.cookies.set(mod.auth.SESSION_COOKIE, TOKEN)
+    account.return_value = 1234
+    result = client.get("/auth/sign-in")
+    assert result.status_code == 200
+    assert "Max-Age=0" in result.headers["set-cookie"]
+    revoke.assert_called_once_with(TOKEN)
+
+
+def test_sign_in_with_session_store_unavailable_fails_closed(hosted, monkeypatch):
+    mod, client = hosted
+    client.cookies.set(mod.auth.SESSION_COOKIE, TOKEN)
+    lookup = Mock(side_effect=mod.auth.sessions.SessionStoreUnavailable("fixture"))
+    monkeypatch.setattr(mod.auth.sessions, "get_session_account", lookup)
+    result = client.get("/auth/sign-in")
+    assert result.status_code == 503
+    assert "location" not in result.headers
+    assert result.json() == {"detail": "Authentication service unavailable."}

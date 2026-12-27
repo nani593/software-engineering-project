@@ -114,7 +114,9 @@ def test_index_refresh_and_search(test_engine, monkeypatch, tmp_path):
         assert first.repository_id == refreshed.repository_id
         hits = search_repository(
             url.replace("example", "Example") + ".git/",
-            "redirect_target", factory, embedder=embedder,
+            "redirect_target",
+            factory,
+            embedder=embedder,
         )
         assert len(hits) == 1
         hit = hits[0]
@@ -183,7 +185,9 @@ def test_api_repository_lifecycle(test_engine, monkeypatch, tmp_path):
     embedder.embed_documents.return_value = [_embedding()]
     embedder.embed_query.return_value = _embedding()
     chat = Mock()
-    chat.invoke.return_value.content = '{"claims":[{"text":"43","sources":[1]}]}'
+    chat.invoke.return_value.content = (
+        '{"claims":[{"kind":"existing","text":"43","sources":[1]}]}'
+    )
     monkeypatch.setattr("backend.answer.get_llm", lambda: chat)
     with test_engine.connect() as connection:
         connection.begin()
@@ -216,9 +220,14 @@ def test_api_repository_lifecycle(test_engine, monkeypatch, tmp_path):
             assert client.delete(base).status_code == 404
             assert client.post(base + "/ask", json={"question": "x"}).status_code == 404
             chat.invoke.assert_called_once()
-        assert connection.scalar(
-            select(CodeChunk.id).where(CodeChunk.repository_id == uuid.UUID(repo_id))
-        ) is None
+        assert (
+            connection.scalar(
+                select(CodeChunk.id).where(
+                    CodeChunk.repository_id == uuid.UUID(repo_id)
+                )
+            )
+            is None
+        )
 
 
 def test_database_connectivity(test_engine):
@@ -653,12 +662,15 @@ def test_keyword_retrieval_no_match_and_punctuation_only(test_session):
     )
     test_session.commit()
 
-    assert search_code_chunks_by_keyword(
-        test_session, "nonexistent_identifier", repository_url=url
-    ) == []
-    assert search_code_chunks_by_keyword(
-        test_session, "!!! ???", repository_url=url
-    ) == []
+    assert (
+        search_code_chunks_by_keyword(
+            test_session, "nonexistent_identifier", repository_url=url
+        )
+        == []
+    )
+    assert (
+        search_code_chunks_by_keyword(test_session, "!!! ???", repository_url=url) == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -688,25 +700,41 @@ def test_natural_language_recovers_code_outside_vector_pool(
         _chunk("doc", source, file_path="README.md", chunk_type="documentation"),
     ]
     store_repository_chunks(
-        test_session, url, "demo", chunks,
+        test_session,
+        url,
+        "demo",
+        chunks,
         [_embedding(), _embedding(0, 1), _embedding()],
     )
     store_repository_chunks(
-        test_session, _unique_url("other"), "other",
-        [_chunk("foreign", (source + "\n") * 4)], [_embedding()],
+        test_session,
+        _unique_url("other"),
+        "other",
+        [_chunk("foreign", (source + "\n") * 4)],
+        [_embedding()],
     )
     test_session.commit()
     assert not search_code_chunks_by_keyword(test_session, question, repository_url=url)
     monkeypatch.delenv("RETRIEVAL_TERM_PAIR_FALLBACK", raising=False)
     default_hits = search_hybrid_code_chunks(
-        test_session, question, _embedding(), top_k=2, candidate_k=1,
-        repository_url=url, documentation=False,
+        test_session,
+        question,
+        _embedding(),
+        top_k=2,
+        candidate_k=1,
+        repository_url=url,
+        documentation=False,
     )
     assert [c.chunk_id for c, _ in default_hits] == ["unrelated"]
     monkeypatch.setenv("RETRIEVAL_TERM_PAIR_FALLBACK", "true")
     hits = search_hybrid_code_chunks(
-        test_session, question, _embedding(), top_k=2, candidate_k=1,
-        repository_url=url, documentation=False,
+        test_session,
+        question,
+        _embedding(),
+        top_k=2,
+        candidate_k=1,
+        repository_url=url,
+        documentation=False,
     )
     assert {c.chunk_id for c, _ in hits} == {"target", "unrelated"}
 
@@ -717,15 +745,24 @@ def test_ambiguous_partial_matches_do_not_change_vector_ranking(
     monkeypatch.setenv("RETRIEVAL_TERM_PAIR_FALLBACK", "true")
     url = _unique_url("ambiguous")
     store_repository_chunks(
-        test_session, url, "demo",
-        [_chunk("vector", "preferred"), _chunk("a", "retry budget"),
-         _chunk("b", "retry budget")],
+        test_session,
+        url,
+        "demo",
+        [
+            _chunk("vector", "preferred"),
+            _chunk("a", "retry budget"),
+            _chunk("b", "retry budget"),
+        ],
         [_embedding(), _embedding(0, 1), _embedding(0, 1)],
     )
     test_session.commit()
     hits = search_hybrid_code_chunks(
-        test_session, "Where is retry budget configured?", _embedding(),
-        repository_url=url, documentation=False, candidate_k=1,
+        test_session,
+        "Where is retry budget configured?",
+        _embedding(),
+        repository_url=url,
+        documentation=False,
+        candidate_k=1,
     )
     assert [chunk.chunk_id for chunk, _ in hits] == ["vector"]
 
@@ -753,9 +790,7 @@ def test_hybrid_retrieval_fuses_keyword_and_vector_results(test_session):
     keyword = search_code_chunks_by_keyword(
         test_session, "exact_lookup_target", repository_url=url, top_k=3
     )
-    vector = search_code_chunks(
-        test_session, _embedding(), repository_url=url, top_k=3
-    )
+    vector = search_code_chunks(test_session, _embedding(), repository_url=url, top_k=3)
     hybrid = search_hybrid_code_chunks(
         test_session,
         "exact_lookup_target",

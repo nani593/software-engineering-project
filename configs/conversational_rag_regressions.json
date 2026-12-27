@@ -1,0 +1,474 @@
+{
+  "version": 1,
+  "scope": "synthetic-offline-conversation-contract",
+  "repository": {
+    "url": "https://github.com/example/tiny-labels",
+    "commit": "1111111111111111111111111111111111111111"
+  },
+  "evidence": [
+    {
+      "id": "readme-purpose",
+      "path": "README.md",
+      "type": "documentation",
+      "name": "Tiny Labels",
+      "start_line": 1,
+      "end_line": 3,
+      "content": "# Tiny Labels\nTiny Labels normalizes and validates incoming form labels.\nIt provides a small Python utility for preprocessing labels."
+    },
+    {
+      "id": "readme-install",
+      "path": "README.md",
+      "type": "documentation",
+      "name": "Installation",
+      "start_line": 5,
+      "end_line": 7,
+      "content": "## Installation\nInstall with `pip install tiny-labels`.\nImport `process_label` to preprocess a label."
+    },
+    {
+      "id": "normalize",
+      "path": "tiny_labels/labels.py",
+      "type": "function",
+      "name": "normalize_label",
+      "start_line": 1,
+      "end_line": 3,
+      "content": "def normalize_label(raw):\n    cleaned = raw.strip()\n    return cleaned.lower()"
+    },
+    {
+      "id": "validate",
+      "path": "tiny_labels/labels.py",
+      "type": "function",
+      "name": "validate_label",
+      "start_line": 5,
+      "end_line": 8,
+      "content": "def validate_label(value):\n    if not value:\n        raise ValueError('label required')\n    return value"
+    },
+    {
+      "id": "process",
+      "path": "tiny_labels/service.py",
+      "type": "function",
+      "name": "process_label",
+      "start_line": 11,
+      "end_line": 13,
+      "content": "def process_label(raw):\n    normalized = normalize_label(raw)\n    return validate_label(normalized)"
+    },
+    {
+      "id": "test",
+      "path": "tests/test_labels.py",
+      "type": "function",
+      "name": "test_normalize",
+      "start_line": 1,
+      "end_line": 2,
+      "content": "def test_normalize():\n    assert normalize_label(' HELLO ') == 'hello'"
+    },
+    {
+      "id": "legacy",
+      "path": "tiny_labels/legacy.py",
+      "type": "function",
+      "name": "normalize_legacy",
+      "start_line": 1,
+      "end_line": 2,
+      "content": "def normalize_legacy(raw):\n    return raw"
+    }
+  ],
+  "cases": [
+    {
+      "id": "overview-typo-docs",
+      "input": {
+        "mode": "ask",
+        "query": "tellme about this project",
+        "evidence_ids": [
+          "normalize",
+          "readme-purpose",
+          "process",
+          "validate"
+        ],
+        "corpus_profile": "readme-enabled"
+      },
+      "expected_output": {
+        "outcome": "answer",
+        "claims": [
+          {
+            "kind": "existing",
+            "text": "The documentation describes Tiny Labels as a utility for preprocessing form labels.",
+            "sources": [
+              "readme-purpose"
+            ]
+          },
+          {
+            "kind": "existing",
+            "text": "The process_label function normalizes a value and passes it to validation.",
+            "sources": [
+              "process"
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "family": "project_overview",
+        "rationale": "Observed informal project overview phrasing must yield an answer, not snippets. Distinguish the documented purpose from implemented flow.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "overview-python-only",
+      "input": {
+        "mode": "ask",
+        "query": "tellme about this project",
+        "evidence_ids": [
+          "normalize",
+          "validate",
+          "process"
+        ],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "answer",
+        "claims": [
+          {
+            "kind": "existing",
+            "text": "Based on the indexed Python source, this project preprocesses labels by normalizing and validating them.",
+            "sources": [
+              "process",
+              "normalize",
+              "validate"
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "family": "project_overview",
+        "rationale": "Overview can describe observable code behavior without inventing a README or business purpose.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "implementation-guidance",
+      "input": {
+        "mode": "ask",
+        "query": "How can I add a minimum label length check?",
+        "evidence_ids": [
+          "validate",
+          "process",
+          "test"
+        ],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "answer",
+        "claims": [
+          {
+            "kind": "existing",
+            "text": "validate_label currently rejects empty labels.",
+            "sources": [
+              "validate"
+            ]
+          },
+          {
+            "kind": "suggested",
+            "text": "Add a minimum length check inside validate_label before returning the value.",
+            "sources": [
+              "validate"
+            ]
+          },
+          {
+            "kind": "test",
+            "text": "Add a test that verifies a too-short label is rejected through process_label.",
+            "sources": [
+              "process",
+              "test"
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "family": "implementation_guidance",
+        "rationale": "The mentor must label a proposed change and test as suggestions, not claim they already exist; evidence identifies the actual edit surface.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "followup-empty-input",
+      "input": {
+        "mode": "ask",
+        "query": "How does it handle empty input?",
+        "evidence_ids": [
+          "process",
+          "validate",
+          "normalize"
+        ],
+        "corpus_profile": "python-only",
+        "history": [
+          "How does process_label normalize and validate labels?"
+        ],
+        "retrieval_context": "include_history"
+      },
+      "expected_output": {
+        "outcome": "answer",
+        "claims": [
+          {
+            "kind": "existing",
+            "text": "process_label first strips the input, then validate_label raises ValueError if the result is empty.",
+            "sources": [
+              "process",
+              "normalize",
+              "validate"
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "family": "followup",
+        "rationale": "Resolve an explicit ambiguous follow-up against previous same-repository questions; history is context, not evidence.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "new-question-no-history-rewrite",
+      "input": {
+        "mode": "ask",
+        "query": "What does normalize_label return?",
+        "evidence_ids": [
+          "normalize",
+          "legacy"
+        ],
+        "corpus_profile": "python-only",
+        "history": [
+          "How does validate_label reject empty input?"
+        ],
+        "retrieval_context": "current_only"
+      },
+      "expected_output": {
+        "outcome": "answer",
+        "claims": [
+          {
+            "kind": "existing",
+            "text": "normalize_label returns the trimmed input in lowercase.",
+            "sources": [
+              "normalize"
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "family": "followup",
+        "rationale": "A new explicit symbol question should retain its own retrieval intent even if the previous topic differs.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "search-exact-symbol",
+      "input": {
+        "mode": "search",
+        "query": "normalize_label",
+        "evidence_ids": [
+          "normalize",
+          "legacy"
+        ],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "search_results",
+        "source_ids": [
+          "normalize",
+          "legacy"
+        ]
+      },
+      "metadata": {
+        "family": "answer_vs_search",
+        "rationale": "Search returns evidence without invoking a generation model.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "ask-exact-symbol",
+      "input": {
+        "mode": "ask",
+        "query": "normalize_label",
+        "evidence_ids": [
+          "normalize",
+          "legacy"
+        ],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "answer",
+        "claims": [
+          {
+            "kind": "existing",
+            "text": "normalize_label strips surrounding whitespace and returns lowercase text.",
+            "sources": [
+              "normalize"
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "family": "answer_vs_search",
+        "rationale": "The same input in Ask yields a direct cited answer, not a search-result array.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "citation-first-use",
+      "input": {
+        "mode": "ask",
+        "query": "How does process_label call other functions?",
+        "evidence_ids": [
+          "legacy",
+          "normalize",
+          "validate",
+          "process"
+        ],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "answer",
+        "claims": [
+          {
+            "kind": "existing",
+            "text": "process_label calls normalize_label before validate_label.",
+            "sources": [
+              "process"
+            ]
+          },
+          {
+            "kind": "existing",
+            "text": "normalize_label strips whitespace and lowercases text.",
+            "sources": [
+              "normalize"
+            ]
+          },
+          {
+            "kind": "existing",
+            "text": "The normalized value is validated by validate_label.",
+            "sources": [
+              "process",
+              "validate"
+            ]
+          }
+        ]
+      },
+      "metadata": {
+        "family": "citation_accuracy",
+        "rationale": "Map validated packed excerpt IDs to displayed first-use citations without citing a similar legacy function.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "fabricated-citation",
+      "input": {
+        "mode": "ask",
+        "query": "How does normalize_label work?",
+        "evidence_ids": [
+          "normalize"
+        ],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "invalid_response",
+        "claims": []
+      },
+      "metadata": {
+        "family": "citation_accuracy",
+        "rationale": "A model citation outside the supplied excerpt IDs must fail closed.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "unsupported-runtime",
+      "input": {
+        "mode": "ask",
+        "query": "Which exact label was submitted by a production customer yesterday?",
+        "evidence_ids": [
+          "process",
+          "normalize"
+        ],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "abstain",
+        "claims": []
+      },
+      "metadata": {
+        "family": "abstention",
+        "rationale": "Static code cannot establish historical customer input.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "unsupported-readme-excluded",
+      "input": {
+        "mode": "ask",
+        "query": "What exact installation command does the README give?",
+        "evidence_ids": [
+          "process",
+          "normalize"
+        ],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "abstain",
+        "claims": []
+      },
+      "metadata": {
+        "family": "abstention",
+        "rationale": "Do not invent README details when the Python-only profile omitted documentation.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    },
+    {
+      "id": "empty-retrieval-no-model",
+      "input": {
+        "mode": "ask",
+        "query": "What database timeout does the repository use?",
+        "evidence_ids": [],
+        "corpus_profile": "python-only"
+      },
+      "expected_output": {
+        "outcome": "abstain",
+        "claims": []
+      },
+      "metadata": {
+        "family": "abstention",
+        "rationale": "An empty retrieval result must abstain before contacting a generation provider.",
+        "execution_profiles": [
+          "local_default",
+          "hosted_mentor"
+        ]
+      }
+    }
+  ]
+}

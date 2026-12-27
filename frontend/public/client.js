@@ -55,3 +55,50 @@ async function requestJSON(path, kind, signal, body, id) {
   if (!validPayload(kind, data, id)) throw Error("Invalid response from the server. Reload and try again.");
   return data;
 }
+
+
+// Cosmetic, browser-local preference; no account or request data is involved.
+(() => {
+  const key = "atlas.theme";
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const readPreference = () => {
+    try {
+      const saved = localStorage.getItem(key);
+      return saved === "light" || saved === "dark" ? saved : null;
+    } catch { return null; }
+  };
+  let preference = readPreference();
+  const current = () => preference ?? (media.matches ? "dark" : "light");
+  const apply = () => {
+    const theme = current();
+    document.documentElement.dataset.theme = theme;
+    document.getElementById("theme-toggle")?.setAttribute(
+      "aria-pressed", String(theme === "dark")
+    );
+  };
+  apply(); // Set the page theme before body rendering.
+  const bind = () => {
+    const toggle = document.getElementById("theme-toggle");
+    if (!toggle) return;
+    apply();
+    toggle.addEventListener("click", () => {
+      preference = current() === "dark" ? "light" : "dark";
+      try { localStorage.setItem(key, preference); } catch {
+        // Private/blocked storage still permits toggling on this page.
+      }
+      apply();
+    });
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bind, {once: true});
+  } else bind();
+  media.addEventListener("change", () => {
+    if (preference === null) apply();
+  });
+  window.addEventListener("storage", event => {
+    if (event.key === key || event.key === null) {
+      preference = readPreference();
+      apply();
+    }
+  });
+})();

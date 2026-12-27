@@ -24,6 +24,7 @@ from backend.answer import (
     ContextBudgetError,
     InvalidModelResponseError,
     generate_answer,
+    retrieval_question,
 )
 from backend.core.llm import MissingLLMConfiguration
 from backend.core.observability import flush_langfuse, trace_span, update_observation
@@ -71,6 +72,15 @@ class SearchRequest(QueryRequest):
 class AskRequest(QueryRequest):
     question: str = Field(min_length=1, max_length=4096)
     prompt_budget: int = Field(default=DEFAULT_PROMPT_BUDGET, ge=1, le=65536)
+    history: list[str] = Field(default_factory=list, max_length=2)
+
+    @field_validator("history")
+    @classmethod
+    def validate_history(cls, questions: list[str]) -> list[str]:
+        for prior in questions:
+            if not prior.strip() or "\x00" in prior or len(prior.encode("utf-8")) > 512:
+                raise ValueError("Each prior question must be 1 to 512 UTF-8 bytes.")
+        return [prior.strip() for prior in questions]
 
 
 @dataclass(frozen=True)
@@ -78,6 +88,7 @@ class AskExecution:
     top_k: int
     prompt_budget: int
     llm: BaseChatModel
+    mentor: bool = False
 
 
 class RepositoryInfo(BaseModel):
@@ -305,14 +316,26 @@ def create_app(
             session_id=body.session_id,
             user_id=body.user_id,
         ) as span:
-            hits = retrieve(request, repository_id, body.question, top_k)
+            mentor = execution.mentor if execution else True
+            history = body.history if mentor else []
+            query = retrieval_question(body.question, history)
+            hits = retrieve(request, repository_id, query, top_k)
             if execution:
                 result = generate_answer(
-                    body.question, hits, prompt_budget=prompt_budget, llm=execution.llm
+                    body.question,
+                    hits,
+                    prompt_budget=prompt_budget,
+                    llm=execution.llm,
+                    mentor=mentor,
+                    history=history,
                 )
             else:
                 result = generate_answer(
-                    body.question, hits, prompt_budget=prompt_budget
+                    body.question,
+                    hits,
+                    prompt_budget=prompt_budget,
+                    mentor=mentor,
+                    history=history,
                 )
             update_observation(
                 span,

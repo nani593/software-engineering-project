@@ -33,7 +33,7 @@ async function api(path, kind, body, id) {
   try {
     return await requestJSON(path, kind, pending.signal, body, id);
   } catch (error) {
-    if (!pending.signal.aborted) {
+    if (!pending.signal.aborted && (kind === "health" || kind === "list")) {
       $("status").textContent = "Check status";
       $("reload").classList.remove("online");
     }
@@ -55,7 +55,7 @@ function notice(message = "", style = "") {
 async function run(message, work) {
   if (pending) return;
   pending = new AbortController();
-  const controls = document.querySelectorAll("button:enabled,select:enabled,textarea:enabled,input:enabled");
+  const controls = document.querySelectorAll("button:enabled:not(#theme-toggle),select:enabled,textarea:enabled,input:enabled");
   controls.forEach(el => el.disabled = true);
   notice(message, "busy");
   const stop = element("button", "Stop waiting");
@@ -239,13 +239,13 @@ function sourcePanel(hit, index) {
   return details;
 }
 
-function entry({query, data}) {
+function entry({query, data, kind}) {
   const article = element("article");
   article.append(element("div", query, "question"));
-  const ask = mode === "ask";
+  const ask = kind === "ask";
   const sources = ask ? data.sources : data;
   const panels = sources.map(sourcePanel);
-  article.append(element("b", ask ? "Code Atlas" : panels.length + " code results"));
+  article.append(element("b", ask ? (panels.length ? "Code Atlas answer" : "No grounded answer") : "Search only: " + panels.length + " code results"));
   if (ask) {
     for (const line of data.text.split("\n")) {
       const p = element("p");
@@ -279,11 +279,15 @@ function render() {
   $("intro").hidden = !!rows.length;
   $("clear").hidden = !rows.length;
   $("heading").textContent = ask ? "Ask about " + current.name : "Find code in " + current.name;
-  $("subtitle").textContent = ask ? "Get answers grounded in the code, with sources you can inspect." : "Search by meaning, function name, or file path.";
+  $("subtitle").textContent = ask
+    ? "Understand existing code and get cited implementation guidance."
+    : "Search retrieves matching code only. Switch to Ask Atlas for an explanation.";
   $("input").placeholder = ask ? "Ask a question about this repository…" : "Search for a symbol or describe a behavior…";
-  $("hint").textContent = ask ? "Groq receives your question and selected excerpts. Each question stands alone." : "Local hybrid search · Enter to search · Shift + Enter for a new line";
+  $("hint").textContent = ask
+    ? "Groq receives your question, selected source and up to two recent questions in this repository."
+    : "Search retrieves code excerpts, not an AI answer. Use Ask Atlas for a conversation.";
   $("suggestions").replaceChildren();
-  const prompts = ask ? ["Where does execution start?", "How are errors handled?", "How is configuration loaded?"] : ["Entry point", "Error handling", "Configuration"];
+  const prompts = ask ? ["Tell me about this project", "Where does execution start?", "How would I implement a new feature here?"] : ["Entry point", "Error handling", "Configuration"];
   for (const prompt of prompts) {
     const button = element("button", prompt);
     button.onclick = () => {
@@ -297,6 +301,20 @@ function render() {
   if (rows.length) $("history").lastChild.scrollIntoView({block:"start"});
 }
 
+const utf8Bytes = value => new TextEncoder().encode(value).length;
+function recentQuestions(rows, question) {
+  let remaining = 1024 - utf8Bytes(question);
+  const previous = [];
+  for (const row of rows.slice(-2).reverse()) {
+    const size = utf8Bytes(row.query);
+    if (size <= 512 && size <= remaining) {
+      previous.unshift(row.query);
+      remaining -= size;
+    }
+  }
+  return previous;
+}
+
 $("composer").onsubmit = async event => {
   event.preventDefault();
   const query = $("input").value.trim();
@@ -304,11 +322,19 @@ $("composer").onsubmit = async event => {
   const ask = mode === "ask";
   const history = histories.get(key()) || {rows: [], sessionId: crypto.randomUUID?.()};
   histories.set(key(), history);
+  const kind = mode, repositoryId = current.id, route = endpoint() + "/" + kind;
   const body = {top_k: Number($("limit").value), [ask ? "question" : "query"]: query,
     session_id: history.sessionId, user_id: traceUserId ??= browserUserId()};
+  if (ask) {
+    const previous = recentQuestions(history.rows, query);
+    if (previous.length) body.history = previous;
+  }
   await run(ask ? "Looking up sources and preparing an answer…" : "Searching the index…", async () => {
-    const data = await api(endpoint() + "/" + mode, mode, body, current.id);
-    const row = {query, data};
+    const data = await api(route, kind, body, repositoryId);
+    if (pending.signal.aborted || current?.id !== repositoryId || mode !== kind) {
+      throw Error("Stopped waiting. No result was added to this conversation.");
+    }
+    const row = {query, data, kind};
     const article = entry(row);
     const rows = history.rows;
     rows.push(row);

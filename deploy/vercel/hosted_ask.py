@@ -49,6 +49,14 @@ def hosted_ask_policy(body: AskRequest) -> AskExecution:
         raise HTTPException(403, "Ask Atlas is not enabled in this preview.")
     if len(body.question.encode("utf-8")) > MAX_QUESTION_BYTES:
         raise HTTPException(422, "Question exceeds the 1024-byte preview limit.")
+    if (
+        sum(len(prior.encode("utf-8")) for prior in body.history)
+        + len(body.question.encode("utf-8"))
+        > MAX_QUESTION_BYTES
+    ):
+        raise HTTPException(
+            422, "Question and recent history exceed the 1024-byte Ask limit."
+        )
     if not reserve_ask():
         raise HTTPException(
             429, "Preview quota reached: 2 requests per UTC minute and 20 per UTC day."
@@ -65,4 +73,5 @@ def hosted_ask_policy(body: AskRequest) -> AskExecution:
         top_k=min(body.top_k, MAX_TOP_K),
         prompt_budget=min(body.prompt_budget, MAX_PROMPT_BYTES),
         llm=llm,
+        mentor=True,
     )
