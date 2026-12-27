@@ -72,6 +72,7 @@ async function run(message, work) {
   } finally {
     pending = null;
     controls.forEach(el => el.disabled = false);
+    $("ask").disabled = !hostedAskEnabled;
     $("cancel").textContent = "Cancel";
   }
 }
@@ -348,5 +349,20 @@ $("dialog").oncancel = event => {
 $("cancel").onclick = () => pending ? pending.abort() : $("dialog").close();
 $("clear").onclick = () => { histories.delete(key()); render(); };
 $("menu").onclick = () => sidebar(!$("sidebar").classList.contains("open"));
-$("reload").onclick = () => run("Reloadingâ€¦", () => load());
-run("Loading repositoriesâ€¦", () => load());
+async function checkCapabilities() {
+  hostedAskEnabled = false;
+  try {
+    const response = await fetch("/capabilities", {cache: "no-store", credentials: "same-origin"});
+    if (response.ok) {
+      const data = await response.json();
+      hostedAskEnabled = data.ask_enabled === true;
+    }
+  } catch { /* Search remains available if feature discovery fails. */ }
+  $("ask").title = hostedAskEnabled ? "20 requests per UTC day" : "Not enabled";
+  if (!hostedAskEnabled && mode === "ask") {
+    mode = "search";
+    if (current) render();
+  }
+}
+$("reload").onclick = () => run("Reloading...", async () => { await load(); await checkCapabilities(); });
+run("Loading repositories...", async () => { await load(); await checkCapabilities(); });
