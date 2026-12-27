@@ -15,6 +15,16 @@ else:
     from download_model import prepare_model
 
 
+def _copy_runtime(source: Path, output: Path, allowed_root: Path) -> None:
+    if (
+        source.is_symlink()
+        or not source.is_file()
+        or not source.resolve().is_relative_to(allowed_root.resolve())
+    ):
+        raise ValueError(f"Unsafe staging input: {source.name}")
+    shutil.copyfile(source, output)
+
+
 def prepare(
     target: Path, model_cache: Path | None = None, *, defer_model_download: bool = False
 ) -> None:
@@ -27,11 +37,21 @@ def prepare(
             continue
         output = target / source.relative_to(ROOT)
         output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, output)
-    shutil.copytree(ROOT / "frontend", target / "frontend")
+        _copy_runtime(source, output, ROOT)
+    # Stage only runtime assets; browser tests, local files and future secrets
+    # must not become deployable merely because they sit under frontend/.
+    public = target / "frontend" / "public"
+    public.mkdir(parents=True, exist_ok=True)
+    for name in ("atlas.svg", "client.js", "style.css"):
+        _copy_runtime(ROOT / "frontend" / "public" / name, public / name, ROOT)
     for name in (
         "app.py",
         "hosted_ask.py",
+        "hosted_auth.py",
+        "hosted_github_oauth.py",
+        "hosted_role_policy.py",
+        "hosted_search_policy.py",
+        "hosted_session_store.py",
         "hosted_jobs.py",
         "hosted_worker.py",
         "download_model.py",
@@ -40,7 +60,7 @@ def prepare(
         ".vercelignore",
         ".python-version",
     ):
-        shutil.copyfile(CONFIG / name, target / name)
+        _copy_runtime(CONFIG / name, target / name, CONFIG)
     dependencies = (
         (CONFIG / "requirements.txt").read_text(encoding="utf-8").splitlines()
     )
@@ -56,8 +76,8 @@ def prepare(
         + ']\n\n[[tool.vercel.subscribers]]\nentrypoint = "hosted_worker"\n',
         encoding="utf-8",
     )
-    shutil.copyfile(CONFIG / "index.html", target / "frontend/index.html")
-    shutil.copyfile(CONFIG / "app.js", target / "frontend/public/app.js")
+    _copy_runtime(CONFIG / "index.html", target / "frontend/index.html", CONFIG)
+    _copy_runtime(CONFIG / "app.js", target / "frontend/public/app.js", CONFIG)
     if not defer_model_download:
         prepare_model(target, model_cache)
 

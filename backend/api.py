@@ -124,6 +124,8 @@ def create_app(
     embedder: CodeEmbedder | None = None,
     read_only_snapshot: bool = False,
     ask_policy: Callable[[AskRequest], AskExecution] | None = None,
+    search_policy: Callable[[SearchRequest, Request], SearchRequest] | None = None,
+    ask_request_policy: Callable[[AskRequest, Request], AskRequest] | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -280,6 +282,7 @@ def create_app(
     def search(
         repository_id: UUID, body: SearchRequest, request: Request
     ) -> list[SearchHit]:
+        body = search_policy(body, request) if search_policy else body
         with trace_span(
             "rag-search",
             as_type="chain",
@@ -291,6 +294,7 @@ def create_app(
 
     @api.post("/repositories/{repository_id}/ask")
     def ask(repository_id: UUID, body: AskRequest, request: Request) -> Answer:
+        body = ask_request_policy(body, request) if ask_request_policy else body
         execution = ask_policy(body) if ask_policy else None
         top_k = execution.top_k if execution else body.top_k
         prompt_budget = execution.prompt_budget if execution else body.prompt_budget

@@ -4,25 +4,9 @@ const histories = new Map(), drafts = new Map();
 let repos = [], current, mode = "search", action, pending;
 let hostedAskEnabled = false;
 let hostedIndexEnabled = false;
+let hasAuthSession = false;
 const key = () => current.id + ":" + mode;
 const endpoint = () => "/repositories/" + current.id;
-
-function browserUserId() {
-  const storageKey = "atlas.traceUserId";
-  const fresh = crypto.randomUUID?.();
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved)) {
-      return saved;
-    }
-    if (fresh) localStorage.setItem(storageKey, fresh);
-  } catch {
-    // Storage may be blocked. Keep the ID for this page only.
-  }
-  return fresh;
-}
-
-let traceUserId;
 
 function element(tag, text, className) {
   const el = document.createElement(tag);
@@ -324,10 +308,9 @@ $("composer").onsubmit = async event => {
   const query = $("input").value.trim();
   if (!query || !current || pending) return;
   const ask = mode === "ask";
-  const history = histories.get(key()) || {rows: [], sessionId: crypto.randomUUID?.()};
+  const history = histories.get(key()) || {rows: []};
   histories.set(key(), history);
-  const body = {top_k: ask ? Math.min(5, Number($("limit").value)) : Number($("limit").value), [ask ? "question" : "query"]: query,
-    session_id: history.sessionId, user_id: traceUserId ??= browserUserId()};
+  const body = {top_k: ask ? Math.min(5, Number($("limit").value)) : Number($("limit").value), [ask ? "question" : "query"]: query};
   await run(ask ? "Looking up sources and preparing an answer…" : "Searching the index…", async () => {
     const data = await api(endpoint() + "/" + mode, mode, body, current.id);
     const row = {query, data};
@@ -369,6 +352,33 @@ $("dialog").oncancel = event => {
 $("cancel").onclick = () => pending ? pending.abort() : $("dialog").close();
 $("clear").onclick = () => { histories.delete(key()); render(); };
 $("menu").onclick = () => sidebar(!$("sidebar").classList.contains("open"));
+async function checkIdentity() {
+  try {
+    const response = await fetch("/auth/me", {cache: "no-store", credentials: "same-origin"});
+    if (response.status === 401) {
+      location.replace("/auth/sign-in");
+      return;
+    }
+    if (!response.ok) return;
+    const data = await response.json();
+    hasAuthSession = data.session === true;
+    $("logout").hidden = !hasAuthSession;
+    $("apiDocs").hidden = data.role !== "admin";
+  } catch { /* Authentication is enforced server-side. */ }
+}
+
+$("logout").onclick = async () => {
+  try {
+    const response = await fetch("/auth/logout", {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json"}, body: "{}"
+    });
+    if (response.status === 204 || response.status === 401) {
+      location.replace("/auth/sign-in");
+    } else notice("Sign out failed. Please retry.", "error");
+  } catch { notice("Sign out failed. Please retry.", "error"); }
+};
+
 async function checkCapabilities() {
   hostedAskEnabled = false;
   hostedIndexEnabled = false;
@@ -387,5 +397,5 @@ async function checkCapabilities() {
     if (current) render();
   }
 }
-$("reload").onclick = () => run("Reloading...", async () => { await load(); await checkCapabilities(); });
-run("Loading repositories...", async () => { await load(); await checkCapabilities(); });
+$("reload").onclick = () => run("Reloading...", async () => { await checkIdentity(); await load(); await checkCapabilities(); });
+run("Loading repositories...", async () => { await checkIdentity(); await load(); await checkCapabilities(); });
