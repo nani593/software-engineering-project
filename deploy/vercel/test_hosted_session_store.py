@@ -173,7 +173,7 @@ def test_invalid_accounts_rejected_without_db(db, account):
     assert db[1] == []
 
 
-def test_capacity_and_storage_errors_fail_closed(db):
+def test_capacity_and_storage_errors_fail_closed(db, caplog):
     connection, calls = db
     execute = connection.execute.side_effect
 
@@ -193,6 +193,8 @@ def test_capacity_and_storage_errors_fail_closed(db):
     with pytest.raises(store.SessionStoreUnavailable) as raised:
         store.get_session_account("v" * 43)
     assert "sensitive details" not in str(raised.value)
+    assert "sensitive details" not in caplog.text
+    assert "auth_storage_unavailable stage=transaction" in caplog.text
     assert not any("INSERT INTO" in sql for sql, _ in calls)
 
 

@@ -8,6 +8,7 @@ persisted. The verified GitHub account ID is the only stored identity.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -18,6 +19,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
+
+logger = logging.getLogger(__name__)
 
 OAUTH_STATE_TTL_SECONDS = 600
 SESSION_TTL_SECONDS = 8 * 60 * 60
@@ -103,6 +106,7 @@ def auth_engine():
             connect_args={"connect_timeout": 5},
         )
     except (SQLAlchemyError, ValueError):
+        logger.warning("auth_storage_unavailable stage=connection_config")
         raise SessionStoreUnavailable("Authentication storage unavailable.") from None
 
 
@@ -113,8 +117,20 @@ def _transaction():
             connection.execute(text("SET LOCAL statement_timeout = '5s'"))
             connection.execute(text("SET LOCAL lock_timeout = '2s'"))
             yield connection
-    except SQLAlchemyError:
-        # Never expose URLs, SQL parameters, or underlying driver errors.
+    except SQLAlchemyError as exc:
+        # Only a bounded error class and SQLSTATE are safe for diagnostics.
+        # The exception message can contain URLs or SQL parameters.
+        state = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        safe_state = (
+            state
+            if isinstance(state, str) and re.fullmatch(r"[0-9A-Z]{5}", state, re.ASCII)
+            else "unknown"
+        )
+        logger.warning(
+            "auth_storage_unavailable stage=transaction type=%s sqlstate=%s",
+            type(exc).__name__,
+            safe_state,
+        )
         raise SessionStoreUnavailable("Authentication storage unavailable.") from None
 
 
