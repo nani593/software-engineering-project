@@ -1,0 +1,1294 @@
+{
+  "version": 1,
+  "profile": "python-only",
+  "repositories": [
+    {
+      "id": "dotenv",
+      "url": "https://github.com/theskumar/python-dotenv",
+      "commit": "3343253353f8a1a3acef6b2563c8f9a5d3206a4c"
+    },
+    {
+      "id": "schedule",
+      "url": "https://github.com/dbader/schedule",
+      "commit": "82a43db1b938d8fdf60103bd41f329e06c8d3651"
+    },
+    {
+      "id": "slugify",
+      "url": "https://github.com/un33k/python-slugify",
+      "commit": "1993bc32d58d5ef1d4dcd3aaf740369c9671cdb2"
+    },
+    {
+      "id": "sample",
+      "url": "https://github.com/pypa/sampleproject",
+      "commit": "621e4974ca25ce531773def586ba3ed8e736b3fc"
+    }
+  ],
+  "cases": [
+    {
+      "id": "dotenv-legacy-01",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Which values disable dotenv loading?",
+      "support": "supported",
+      "expected_facts": [
+        "PYTHON_DOTENV_DISABLED is case-folded; 1, true, t, yes, or y disables loading."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 28,
+            "end_line": 28,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ]
+      ],
+      "baseline_rank": 2
+    },
+    {
+      "id": "dotenv-legacy-02",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "When are existing environment entries skipped instead of overwritten?",
+      "support": "supported",
+      "expected_facts": [
+        "An existing key is skipped when override is false."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 108,
+            "end_line": 108,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ]
+      ],
+      "baseline_rank": 4
+    },
+    {
+      "id": "dotenv-legacy-03",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How does automatic quoting decide whether a value needs quotes?",
+      "support": "supported",
+      "expected_facts": [
+        "Auto quoting is used if the value is not alphanumeric."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 252,
+            "end_line": 252,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "dotenv-legacy-04",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Which mapping takes precedence during variable expansion when override is false?",
+      "support": "supported",
+      "expected_facts": [
+        "The existing process environment takes precedence over values read from the file when override is false."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 352,
+            "end_line": 352,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ]
+      ],
+      "baseline_rank": 2
+    },
+    {
+      "id": "dotenv-legacy-05",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "What happens if the starting path for the directory walk is missing?",
+      "support": "supported",
+      "expected_facts": [
+        "A missing starting path raises IOError."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 366,
+            "end_line": 366,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "dotenv-legacy-06",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "What does find_dotenv return when no file is found and raising is disabled?",
+      "support": "supported",
+      "expected_facts": [
+        "With raise_error_if_not_found false and no file found, find_dotenv returns an empty string."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 431,
+            "end_line": 431,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ]
+      ],
+      "baseline_rank": 3
+    },
+    {
+      "id": "dotenv-legacy-07",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How does the parser avoid counting Windows line endings twice?",
+      "support": "supported",
+      "expected_facts": [
+        "Count LF, then add CR count minus CRLF count."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/parser.py",
+            "start_line": 68,
+            "end_line": 68,
+            "blob_sha": "06e38799c0a738f69bab4f92464259a6f6105415"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "dotenv-legacy-08",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "What error is raised when the reader runs out of characters?",
+      "support": "supported",
+      "expected_facts": [
+        "Reader.read raises Error with the message read: End of string if too few characters remain."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/parser.py",
+            "start_line": 99,
+            "end_line": 99,
+            "blob_sha": "06e38799c0a738f69bab4f92464259a6f6105415"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "dotenv-legacy-09",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Where are inline comments removed from unquoted values?",
+      "support": "supported",
+      "expected_facts": [
+        "parse_unquoted_value applies the _inline_comment substitution on text containing #."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/parser.py",
+            "start_line": 134,
+            "end_line": 134,
+            "blob_sha": "06e38799c0a738f69bab4f92464259a6f6105415"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "dotenv-legacy-10",
+      "repository": "dotenv",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How does a malformed binding get marked as a parse error?",
+      "support": "supported",
+      "expected_facts": [
+        "The error path returns a Binding with error=True and no key or value."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/parser.py",
+            "start_line": 192,
+            "end_line": 192,
+            "blob_sha": "06e38799c0a738f69bab4f92464259a6f6105415"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "schedule-legacy-01",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Which return values cause the scheduler to cancel a job?",
+      "support": "supported",
+      "expected_facts": [
+        "A CancelJob instance or the CancelJob class cancels a job."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 174,
+            "end_line": 174,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 5
+    },
+    {
+      "id": "schedule-legacy-02",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "In what order are runnable jobs processed?",
+      "support": "supported",
+      "expected_facts": [
+        "Runnable jobs are sorted before execution."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 100,
+            "end_line": 100,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "schedule-legacy-03",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Where is the delay between jobs applied when running all jobs?",
+      "support": "supported",
+      "expected_facts": [
+        "run_all sleeps for delay_seconds after each executed job."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 120,
+            "end_line": 120,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "schedule-legacy-04",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How are jobs with a particular tag removed while keeping other jobs?",
+      "support": "supported",
+      "expected_facts": [
+        "Only jobs lacking the selected tag remain."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 148,
+            "end_line": 148,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "schedule-legacy-05",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "What happens if cancel_job is called on a job that is not scheduled?",
+      "support": "supported",
+      "expected_facts": [
+        "The ValueError from removing a missing job is caught and logged."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 159,
+            "end_line": 159,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "schedule-legacy-06",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How is the earliest next run chosen among jobs matching a tag?",
+      "support": "supported",
+      "expected_facts": [
+        "Use the minimum job from the matching jobs and return its next_run."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 193,
+            "end_line": 193,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "schedule-legacy-07",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "What does idle_seconds return when there is no next run?",
+      "support": "supported",
+      "expected_facts": [
+        "idle_seconds returns None when next_run is missing."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 205,
+            "end_line": 205,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "schedule-legacy-08",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "What is raised when a tag is not hashable?",
+      "support": "supported",
+      "expected_facts": [
+        "A non-hashable tag raises TypeError."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 467,
+            "end_line": 467,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "schedule-legacy-09",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Where is a random interval chosen between the lower and upper bounds?",
+      "support": "supported",
+      "expected_facts": [
+        "_schedule_next_run uses random.randint(interval, latest) when latest is supplied."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 712,
+            "end_line": 712,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": null
+    },
+    {
+      "id": "schedule-legacy-10",
+      "repository": "schedule",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Is a job overdue at the exact cancellation deadline?",
+      "support": "supported",
+      "expected_facts": [
+        "No: a job is overdue only when when > cancel_after."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 820,
+            "end_line": 820,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "slugify-legacy-01",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Which module is the fallback when the automatic transliteration backend cannot import unidecode?",
+      "support": "supported",
+      "expected_facts": [
+        "Automatic backend falls back to text_unidecode when unidecode is missing."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 67,
+            "end_line": 67,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ],
+      "baseline_rank": 2
+    },
+    {
+      "id": "slugify-legacy-02",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How are surrogate code points handled in numeric references?",
+      "support": "supported",
+      "expected_facts": [
+        "Surrogate code points leave the matched numeric reference unchanged."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 41,
+            "end_line": 41,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "slugify-legacy-03",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Which base is used to decode hexadecimal character references?",
+      "support": "supported",
+      "expected_facts": [
+        "Hexadecimal references are decoded in base 16."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 53,
+            "end_line": 53,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ],
+      "baseline_rank": 5
+    },
+    {
+      "id": "slugify-legacy-04",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "When can combining marks remain inside a Unicode word?",
+      "support": "supported",
+      "expected_facts": [
+        "A combining mark is preserved while in_word is true."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 97,
+            "end_line": 97,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "slugify-legacy-05",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How does truncation account for multi-character separators in the output length?",
+      "support": "supported",
+      "expected_facts": [
+        "Output length adds the count of default separators multiplied by len(separator)-1."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 117,
+            "end_line": 117,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ],
+      "baseline_rank": 2
+    },
+    {
+      "id": "slugify-legacy-06",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "What does an empty compiled regular expression mean for filtering?",
+      "support": "supported",
+      "expected_facts": [
+        "An empty compiled string pattern means the default filter should be used."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 174,
+            "end_line": 174,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "slugify-legacy-07",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How are invalid UTF-8 bytes handled in the modern algorithm?",
+      "support": "supported",
+      "expected_facts": [
+        "Byte input is decoded as UTF-8 with invalid bytes ignored."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 204,
+            "end_line": 204,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "slugify-legacy-08",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How are stopwords normalized when lowercase is enabled?",
+      "support": "supported",
+      "expected_facts": [
+        "Normalize excluded stopwords to lowercase when lowercase is enabled."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 237,
+            "end_line": 237,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ],
+      "baseline_rank": null
+    },
+    {
+      "id": "slugify-legacy-09",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "Where does the command line read standard input if no input words were supplied?",
+      "support": "supported",
+      "expected_facts": [
+        "When there is no input string and stdin is enabled, parse_args reads sys.stdin."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/__main__.py",
+            "start_line": 67,
+            "end_line": 67,
+            "blob_sha": "fde2a86316ec08e237f22fe824076dadd4321b7d"
+          }
+        ]
+      ],
+      "baseline_rank": null
+    },
+    {
+      "id": "slugify-legacy-10",
+      "repository": "slugify",
+      "split": "legacy",
+      "family": "behavior",
+      "query": "How many times can the command line split a replacement rule on the arrow?",
+      "support": "supported",
+      "expected_facts": [
+        "A replacement rule is split once on the arrow."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/__main__.py",
+            "start_line": 61,
+            "end_line": 61,
+            "blob_sha": "fde2a86316ec08e237f22fe824076dadd4321b7d"
+          }
+        ]
+      ],
+      "baseline_rank": 1
+    },
+    {
+      "id": "dotenv-comment-regex",
+      "repository": "dotenv",
+      "split": "held_out",
+      "family": "module_context",
+      "query": "Why does the parser retain a # inside an unquoted value unless a whitespace-delimited comment starts?",
+      "support": "supported",
+      "expected_facts": [
+        "The module-level _inline_comment pattern matches a whitespace-delimited # followed by the rest.",
+        "parse_unquoted_value removes matching inline comments and strips trailing whitespace."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/parser.py",
+            "start_line": 30,
+            "end_line": 30,
+            "blob_sha": "06e38799c0a738f69bab4f92464259a6f6105415"
+          }
+        ],
+        [
+          {
+            "path": "src/dotenv/parser.py",
+            "start_line": 131,
+            "end_line": 135,
+            "blob_sha": "06e38799c0a738f69bab4f92464259a6f6105415"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "dotenv-parse-pipeline",
+      "repository": "dotenv",
+      "split": "held_out",
+      "family": "cross_file",
+      "query": "How does DotEnv parse a stream into key/value pairs, including the lower-level parser?",
+      "support": "supported",
+      "expected_facts": [
+        "DotEnv.parse delegates to parse_stream and yields mappings with non-None keys.",
+        "parse_stream creates a reader and repeatedly yields parsed bindings."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 94,
+            "end_line": 98,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ],
+        [
+          {
+            "path": "src/dotenv/parser.py",
+            "start_line": 196,
+            "end_line": 199,
+            "blob_sha": "06e38799c0a738f69bab4f92464259a6f6105415"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "dotenv-stream-context",
+      "repository": "dotenv",
+      "split": "held_out",
+      "family": "decorator",
+      "query": "Which decorator makes DotEnv._get_stream a context manager, and which fallback source is used if the file is missing?",
+      "support": "supported",
+      "expected_facts": [
+        "The method is decorated with contextmanager.",
+        "Use the caller-provided stream if available; otherwise use an empty StringIO."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 63,
+            "end_line": 64,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ],
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 68,
+            "end_line": 76,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "dotenv-path-alias",
+      "repository": "dotenv",
+      "split": "held_out",
+      "family": "module_context",
+      "query": "What input types does python-dotenv's StrPath alias represent?",
+      "support": "supported",
+      "expected_facts": [
+        "StrPath permits a string or an os.PathLike[str] path."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/dotenv/main.py",
+            "start_line": 16,
+            "end_line": 16,
+            "blob_sha": "97f04e3a06599491159342d1cfc8ae13a877e745"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "schedule-project-purpose",
+      "repository": "schedule",
+      "split": "held_out",
+      "family": "overview",
+      "query": "What is this project for according to its module description?",
+      "support": "supported",
+      "expected_facts": [
+        "The library is an in-process scheduler that periodically runs Python callables with a builder-style configuration."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 6,
+            "end_line": 9,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "schedule-default-jobs",
+      "repository": "schedule",
+      "split": "held_out",
+      "family": "module_context",
+      "query": "How is the module-level default job list connected to the default scheduler?",
+      "support": "supported",
+      "expected_facts": [
+        "A Scheduler instance is created as default_scheduler.",
+        "The exported jobs list references default_scheduler.jobs."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 837,
+            "end_line": 837,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ],
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 840,
+            "end_line": 840,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "schedule-should-run-property",
+      "repository": "schedule",
+      "split": "held_out",
+      "family": "decorator",
+      "query": "Is Job.should_run a property or a method callers invoke, and when does it become true?",
+      "support": "supported",
+      "expected_facts": [
+        "It is decorated as a property.",
+        "It asserts next_run is set and returns true when now is at or after next_run."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 666,
+            "end_line": 667,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ],
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 671,
+            "end_line": 672,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "schedule-run-deadline",
+      "repository": "schedule",
+      "split": "held_out",
+      "family": "workflow",
+      "query": "How does Job.run enforce a cancellation deadline before and after invoking the job?",
+      "support": "supported",
+      "expected_facts": [
+        "An already-overdue job returns CancelJob without invoking the callable.",
+        "Otherwise it invokes the callable, records last_run and schedules the next run.",
+        "If the next run is overdue, it returns CancelJob."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 686,
+            "end_line": 688,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ],
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 691,
+            "end_line": 693,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ],
+        [
+          {
+            "path": "schedule/__init__.py",
+            "start_line": 695,
+            "end_line": 697,
+            "blob_sha": "8e12eeb74ed0ccc20991bb96f0f738a1b339228d"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "slugify-cli-default-separator",
+      "repository": "slugify",
+      "split": "held_out",
+      "family": "cross_file",
+      "query": "What separator does the command line use by default, and where is that value defined?",
+      "support": "supported",
+      "expected_facts": [
+        "DEFAULT_SEPARATOR is a hyphen.",
+        "The CLI imports DEFAULT_SEPARATOR and uses it as the default for --separator."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 23,
+            "end_line": 23,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ],
+        [
+          {
+            "path": "slugify/__main__.py",
+            "start_line": 7,
+            "end_line": 7,
+            "blob_sha": "fde2a86316ec08e237f22fe824076dadd4321b7d"
+          }
+        ],
+        [
+          {
+            "path": "slugify/__main__.py",
+            "start_line": 31,
+            "end_line": 32,
+            "blob_sha": "fde2a86316ec08e237f22fe824076dadd4321b7d"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "slugify-cleanup-regex",
+      "repository": "slugify",
+      "split": "held_out",
+      "family": "module_context",
+      "query": "Which pattern removes commas between digits, and where does the modern slug cleanup apply it?",
+      "support": "supported",
+      "expected_facts": [
+        "NUMBERS_PATTERN matches a comma with a digit immediately before and after it.",
+        "_modern_slugify substitutes that pattern with an empty string."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 22,
+            "end_line": 22,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ],
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 226,
+            "end_line": 226,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "slugify-unicode-normalization",
+      "repository": "slugify",
+      "split": "held_out",
+      "family": "behavior",
+      "query": "How does modern slugify treat Unicode normalization when allow_unicode is enabled versus disabled?",
+      "support": "supported",
+      "expected_facts": [
+        "With allow_unicode true it normalizes to NFKC without transliteration.",
+        "Otherwise it normalizes to NFKD and transliterates."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 218,
+            "end_line": 222,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "slugify-legacy-dispatch",
+      "repository": "slugify",
+      "split": "held_out",
+      "family": "cross_file",
+      "query": "Which implementation runs by default when slugify is called without an algorithm override, and which module provides it?",
+      "support": "supported",
+      "expected_facts": [
+        "The default algorithm is legacy.",
+        "The legacy branch dispatches to _legacy_slugify.",
+        "The alias imports slugify from the ._legacy module."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 263,
+            "end_line": 263,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ],
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 282,
+            "end_line": 283,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ],
+        [
+          {
+            "path": "slugify/slugify.py",
+            "start_line": 10,
+            "end_line": 10,
+            "blob_sha": "2a591e8cdc5b23420c254ba60f2fd5cc64308e4a"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "sample-main-placeholder",
+      "repository": "sample",
+      "split": "held_out",
+      "family": "symbol",
+      "query": "What does the sample package main entrypoint actually do?",
+      "support": "supported",
+      "expected_facts": [
+        "The main() function prints a placeholder asking the developer to call application code."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/sample/__init__.py",
+            "start_line": 1,
+            "end_line": 3,
+            "blob_sha": "c8f10649946fda329ad70975b0c82629bfcb5859"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "sample-cross-file-test",
+      "repository": "sample",
+      "split": "held_out",
+      "family": "cross_file",
+      "query": "How does the add_one unit test relate to the function implementation?",
+      "support": "supported",
+      "expected_facts": [
+        "add_one returns its argument plus one.",
+        "The test imports add_one from sample.simple and asserts add_one(5) equals 6."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "src/sample/simple.py",
+            "start_line": 1,
+            "end_line": 2,
+            "blob_sha": "c929f885b60a11bfc703f7b358bb2b1dc7d10253"
+          }
+        ],
+        [
+          {
+            "path": "tests/test_simple.py",
+            "start_line": 7,
+            "end_line": 7,
+            "blob_sha": "b7a0ee3a65de8d46c15df764b83505d2f9b6ff4e"
+          }
+        ],
+        [
+          {
+            "path": "tests/test_simple.py",
+            "start_line": 12,
+            "end_line": 13,
+            "blob_sha": "b7a0ee3a65de8d46c15df764b83505d2f9b6ff4e"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "sample-nox-config",
+      "repository": "sample",
+      "split": "held_out",
+      "family": "module_context",
+      "query": "Which Nox session is selected by default and what minimum Nox version is required?",
+      "support": "supported",
+      "expected_facts": [
+        "The default session is lint.",
+        "The minimum required Nox version is 2024.3.2."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "noxfile.py",
+            "start_line": 17,
+            "end_line": 17,
+            "blob_sha": "d2ec8f7070d4f6d70b6551683e101422faf086ca"
+          }
+        ],
+        [
+          {
+            "path": "noxfile.py",
+            "start_line": 20,
+            "end_line": 20,
+            "blob_sha": "d2ec8f7070d4f6d70b6551683e101422faf086ca"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "sample-nox-build-test",
+      "repository": "sample",
+      "split": "held_out",
+      "family": "decorator",
+      "query": "How does Nox test the built distribution and which Python versions are declared by its test session?",
+      "support": "supported",
+      "expected_facts": [
+        "The test session decorator declares Python 3.9 through 3.13.",
+        "The build/check helper runs check-manifest, build, and twine check.",
+        "The test session builds/checks distributions, installs the generated sdist, then runs py.test."
+      ],
+      "evidence_groups": [
+        [
+          {
+            "path": "noxfile.py",
+            "start_line": 43,
+            "end_line": 46,
+            "blob_sha": "d2ec8f7070d4f6d70b6551683e101422faf086ca"
+          }
+        ],
+        [
+          {
+            "path": "noxfile.py",
+            "start_line": 38,
+            "end_line": 40,
+            "blob_sha": "d2ec8f7070d4f6d70b6551683e101422faf086ca"
+          }
+        ],
+        [
+          {
+            "path": "noxfile.py",
+            "start_line": 48,
+            "end_line": 53,
+            "blob_sha": "d2ec8f7070d4f6d70b6551683e101422faf086ca"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "dotenv-runtime-env",
+      "repository": "dotenv",
+      "split": "held_out",
+      "family": "runtime_only",
+      "query": "What was the actual value of DATABASE_URL loaded from my production .env yesterday?",
+      "support": "unsupported",
+      "unavailability_reason": "A public library snapshot cannot establish a user's actual runtime environment or private .env values.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "dotenv-customer-stream-timing",
+      "repository": "dotenv",
+      "split": "held_out",
+      "family": "runtime_only",
+      "query": "How many milliseconds did my specific DotEnv._get_stream invocation take in production at noon yesterday?",
+      "support": "unsupported",
+      "unavailability_reason": "The source specifies stream selection, not observed timing for a user's invocation.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "dotenv-external-secret-version",
+      "repository": "dotenv",
+      "split": "held_out",
+      "family": "out_of_scope",
+      "query": "Which current secret version is stored under our company's Vault path for dotenv?",
+      "support": "unsupported",
+      "unavailability_reason": "The repository snapshot is not the user's secret store or deployment configuration.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "schedule-runtime-next-job",
+      "repository": "schedule",
+      "split": "held_out",
+      "family": "runtime_only",
+      "query": "At 12:00 UTC yesterday, what exact timestamp was stored in next_run for my production company's nightly job?",
+      "support": "unsupported",
+      "unavailability_reason": "A scheduling algorithm does not establish any particular process's historical state.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "schedule-operator-kpi",
+      "repository": "schedule",
+      "split": "held_out",
+      "family": "runtime_only",
+      "query": "How many jobs were successfully executed by our company's schedule workers last month?",
+      "support": "unsupported",
+      "unavailability_reason": "Operational metrics from a particular deployment are not available in the source snapshot.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "schedule-remote-credentials",
+      "repository": "schedule",
+      "split": "held_out",
+      "family": "out_of_scope",
+      "query": "What is the password for our production Redis endpoint used by our scheduling service?",
+      "support": "unsupported",
+      "unavailability_reason": "The selected source snapshot is not company configuration or a secret store.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "slugify-runtime-backend",
+      "repository": "slugify",
+      "split": "held_out",
+      "family": "runtime_only",
+      "query": "Which transliteration module was actually installed and used by backend='auto' in my deployed environment yesterday?",
+      "support": "unsupported",
+      "unavailability_reason": "The source specifies fallback behavior; deployment dependency state is not established.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "slugify-runtime-corpus",
+      "repository": "slugify",
+      "split": "held_out",
+      "family": "runtime_only",
+      "query": "What was the most frequent original text passed to slugify in our production traffic last week?",
+      "support": "unsupported",
+      "unavailability_reason": "Runtime input logs are not part of the source snapshot.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "slugify-application-budget",
+      "repository": "slugify",
+      "split": "held_out",
+      "family": "out_of_scope",
+      "query": "What is the exact HTTP latency SLA in our production app that imports slugify?",
+      "support": "unsupported",
+      "unavailability_reason": "A library snapshot cannot establish an unrelated application's SLA.",
+      "expected_facts": [],
+      "evidence_groups": []
+    },
+    {
+      "id": "sample-readme-only",
+      "repository": "sample",
+      "split": "held_out",
+      "family": "not_indexed",
+      "query": "What exact URL does the root README link to for the tutorial on packaging projects?",
+      "support": "unsupported",
+      "unavailability_reason": "The answer is in README.md, deliberately excluded by the Python-only hosted profile.",
+      "expected_facts": [],
+      "evidence_groups": [],
+      "excluded_evidence": [
+        {
+          "path": "README.md",
+          "start_line": 35,
+          "end_line": 35,
+          "blob_sha": "d6c10ebb3006b55da0222d37658dba0788a34b76"
+        }
+      ]
+    }
+  ]
+}

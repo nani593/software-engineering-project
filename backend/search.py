@@ -30,6 +30,16 @@ class SearchHit:
     source_url: str | None = None
 
 
+# Informal overview requests need documentation-first routing, including the
+# observed "tellme about this project" spelling. Keep explicit code requests
+# and README comparison handling above the generic setup decision.
+_OVERVIEW_REQUEST = re.compile(
+    r"\b(?:tell\s*me\s+about|explain|describe)\s+(?:this|the)\s+"
+    r"(?:project|repo(?:sitory)?|package|library)\b",
+    re.I,
+)
+
+
 def _query_intent(query: str) -> str:
     """Resolve explicit source requests before broad setup vocabulary."""
     mentions_readme = re.search(r"\breadme\b", query, re.I)
@@ -59,7 +69,7 @@ def _query_intent(query: str) -> str:
         re.I,
     ):
         return "code"
-    if not re.search(
+    if not _OVERVIEW_REQUEST.search(query) and not re.search(
         r"\b(install\w*|setup|set up|quick ?start|get(?:ting)? started|prerequisites?|"
         r"usage|overview|purpose|deploy\w*|configure|configuration|docker|"
         r"api[ _]key|verify indexing|run (?:the )?tests|requirements|"
@@ -86,7 +96,7 @@ def _documentation_slots(query: str, top_k: int) -> int:
 
 def _rank_docs(docs, query):
     """Break up broad vector matches using the introduction or full term coverage."""
-    if re.search(
+    if _OVERVIEW_REQUEST.search(query) or re.search(
         r"\b(?:project overview|overview|purpose|what does (?:this|the) "
         r"(?:project|repo(?:sitory)?|package|library) do|what is this project)\b",
         query,

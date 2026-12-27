@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const histories = new Map(), drafts = new Map();
 let repos = [], current, mode = "search", action, pending;
 let hostedAskEnabled = false;
+let askAvailability = "checking", modeChosen = false;
 let hostedIndexEnabled = false;
 let hasAuthSession = false;
 const key = () => current.id + ":" + mode;
@@ -19,7 +20,7 @@ async function api(path, kind, body, id) {
   try {
     return await requestJSON(path, kind, pending.signal, body, id);
   } catch (error) {
-    if (!pending.signal.aborted) {
+    if (!pending.signal.aborted && (kind === "health" || kind === "list")) {
       $("status").textContent = "Check status";
       $("reload").classList.remove("online");
     }
@@ -41,7 +42,7 @@ function notice(message = "", style = "") {
 async function run(message, work) {
   if (pending) return;
   pending = new AbortController();
-  const controls = document.querySelectorAll("button:enabled,select:enabled,textarea:enabled,input:enabled");
+  const controls = document.querySelectorAll("button:enabled:not(#theme-toggle),select:enabled,textarea:enabled,input:enabled");
   controls.forEach(el => el.disabled = true);
   notice(message, "busy");
   const stop = element("button", "Stop waiting");
@@ -247,13 +248,13 @@ function sourcePanel(hit, index) {
   return details;
 }
 
-function entry({query, data}) {
+function entry({query, data, kind}) {
   const article = element("article");
   article.append(element("div", query, "question"));
-  const ask = mode === "ask";
+  const ask = kind === "ask";
   const sources = ask ? data.sources : data;
   const panels = sources.map(sourcePanel);
-  article.append(element("b", ask ? "Code Atlas" : panels.length + " code results"));
+  article.append(element("b", ask ? (panels.length ? "Code Atlas answer" : "No grounded answer") : "Search only: " + panels.length + " code results"));
   if (ask) {
     for (const line of data.text.split("\n")) {
       const p = element("p");
@@ -287,11 +288,22 @@ function render() {
   $("intro").hidden = !!rows.length;
   $("clear").hidden = !rows.length;
   $("heading").textContent = ask ? "Ask about " + current.name : "Find code in " + current.name;
-  $("subtitle").textContent = ask ? "Get answers grounded in the code, with sources you can inspect." : "Search by meaning, function name, or file path.";
+  const searchExplanation = {
+    available: "Search retrieves matching code only. Switch to Ask Atlas for an explanation.",
+    disabled: "Search only. Ask Atlas is not enabled for this account or deployment.",
+    failed: "Search only. Ask Atlas availability could not be checked; reload to retry.",
+    checking: "Search only while checking Ask Atlas availability."
+  };
+  $("subtitle").textContent = ask
+    ? "Understand existing code and get cited implementation guidance."
+    : searchExplanation[askAvailability];
+  $("limit").closest("label").hidden = ask;
   $("input").placeholder = ask ? "Ask a question about this repository…" : "Search for a symbol or describe a behavior…";
-  $("hint").textContent = ask ? "Groq receives your question and public source excerpts. Preview limit: 2/minute, 20/day." : "Hosted read-only hybrid search · Enter to search · Shift + Enter for a new line";
+  $("hint").textContent = ask
+    ? "Groq receives your question, selected public source excerpts and up to two recent questions in this repository. Limit: 2/minute, 20/day."
+    : "Search retrieves code excerpts, not an AI answer. Use Ask Atlas for a conversation when available.";
   $("suggestions").replaceChildren();
-  const prompts = ask ? ["Where does execution start?", "How are errors handled?", "How is configuration loaded?"] : ["Entry point", "Error handling", "Configuration"];
+  const prompts = ask ? ["Tell me about this project", "Where does execution start?", "How would I implement a new feature here?"] : ["Entry point", "Error handling", "Configuration"];
   for (const prompt of prompts) {
     const button = element("button", prompt);
     button.onclick = () => {
@@ -305,17 +317,48 @@ function render() {
   if (rows.length) $("history").lastChild.scrollIntoView({block:"start"});
 }
 
+// Keep conversation hints bounded to successful Ask turns in this repository.
+const utf8Bytes = value => new TextEncoder().encode(value).length;
+function recentQuestions(rows, question) {
+  let remaining = 1024 - utf8Bytes(question);
+  const previous = [];
+  for (const row of rows.slice(-2).reverse()) {
+    const size = utf8Bytes(row.query);
+    if (size <= 512 && size <= remaining) {
+      previous.unshift(row.query);
+      remaining -= size;
+    }
+  }
+  return previous;
+}
+
 $("composer").onsubmit = async event => {
   event.preventDefault();
   const query = $("input").value.trim();
   if (!query || !current || pending) return;
   const ask = mode === "ask";
+  if (ask && !hostedAskEnabled) {
+    notice("Ask Atlas is unavailable. Reload to check availability; no query was sent.", "error");
+    return;
+  }
+  if (ask && utf8Bytes(query) > 1024) {
+    notice("Question exceeds the 1024-byte Ask limit. Try a shorter question.", "error");
+    return;
+  }
   const history = histories.get(key()) || {rows: []};
   histories.set(key(), history);
-  const body = {top_k: ask ? Math.min(5, Number($("limit").value)) : Number($("limit").value), [ask ? "question" : "query"]: query};
+  const kind = mode, repositoryId = current.id, route = endpoint() + "/" + kind;
+  const body = {top_k: ask ? 5 : Number($("limit").value), [ask ? "question" : "query"]: query};
+  if (ask) {
+    const previous = recentQuestions(history.rows, query);
+    if (previous.length) body.history = previous;
+  }
   await run(ask ? "Looking up sources and preparing an answer…" : "Searching the index…", async () => {
-    const data = await api(endpoint() + "/" + mode, mode, body, current.id);
-    const row = {query, data};
+    const data = await api(route, kind, body, repositoryId);
+    if (pending.signal.aborted || current?.id !== repositoryId || mode !== kind) {
+      throw Error("Stopped waiting. No result was added to this conversation.");
+    }
+    const row = {query, data, kind};
     const article = entry(row);
     const rows = history.rows;
     rows.push(row);
@@ -339,12 +382,19 @@ $("input").onkeydown = event => {
     $("composer").requestSubmit();
   }
 };
-for (const tab of ["ask","search"]) $(tab).onclick = () => {
-  if (mode === tab || (tab === "ask" && !hostedAskEnabled)) return;
+function switchMode(tab, explicit = false) {
+  if (tab === "ask" && !hostedAskEnabled) return;
+  if (explicit) modeChosen = true;
+  if (mode === tab) return;
   mode = tab;
-  $("input").value = drafts.get(key()) || "";
+  if (current) {
+    $("input").value = drafts.get(key()) || "";
+    render();
+  }
+}
+for (const tab of ["ask","search"]) $(tab).onclick = () => {
   notice();
-  render();
+  switchMode(tab, true);
 };
 for (const type of ["add","refresh","delete"]) $(type).onclick = () => openDialog(type);
 $("start").onclick = () => openDialog("add");
@@ -384,20 +434,33 @@ $("logout").onclick = async () => {
 async function checkCapabilities() {
   hostedAskEnabled = false;
   hostedIndexEnabled = false;
+  askAvailability = "failed";
   try {
     const response = await fetch("/capabilities", {cache: "no-store", credentials: "same-origin"});
     if (response.ok) {
       const data = await response.json();
-      hostedAskEnabled = data.ask_enabled === true;
-      hostedIndexEnabled = data.indexing_enabled === true;
+      if (typeof data.ask_enabled !== "boolean" || typeof data.indexing_enabled !== "boolean") {
+        throw Error("Invalid capabilities");
+      }
+      hostedAskEnabled = data.ask_enabled;
+      hostedIndexEnabled = data.indexing_enabled;
+      askAvailability = hostedAskEnabled ? "available" : "disabled";
     }
-  } catch { /* Search remains available if feature discovery fails. */ }
-  $("ask").title = hostedAskEnabled ? "20 requests per UTC day" : "Not enabled";
+  } catch { /* A visible capability state explains the search-only fallback. */ }
+  $("ask").title = hostedAskEnabled ? "Ask Atlas: 20 requests per UTC day"
+    : askAvailability === "failed" ? "Availability check failed; reload to retry" : "Not available for this account or deployment";
   for (const id of ["add", "refresh", "start"]) $(id).hidden = !hostedIndexEnabled;
-  if (!hostedAskEnabled && mode === "ask") {
-    mode = "search";
-    if (current) render();
-  }
+  if (hostedAskEnabled && !modeChosen) switchMode("ask");
+  if (!hostedAskEnabled && mode === "ask") switchMode("search");
+  if (current) render();
+  if (askAvailability === "failed") return "Ask Atlas availability could not be checked. Search only; reload to retry.";
+  if (askAvailability === "disabled") return "Ask Atlas is unavailable for this account or deployment. Search code remains available.";
 }
-$("reload").onclick = () => run("Reloading...", async () => { await checkIdentity(); await load(); await checkCapabilities(); });
-run("Loading repositories...", async () => { await checkIdentity(); await load(); await checkCapabilities(); });
+
+async function refreshWorkspace() {
+  await checkIdentity();
+  await load();
+  return checkCapabilities();
+}
+$("reload").onclick = () => run("Reloading...", refreshWorkspace);
+run("Loading repositories...", refreshWorkspace);
