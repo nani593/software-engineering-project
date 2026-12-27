@@ -649,3 +649,7 @@ ruff check .
 ```
 
 The migration adds a stored generated search vector and its GIN index; it backfills existing chunks as part of the migration. Keep `TEST_DATABASE_URL` separate from `DATABASE_URL`. The integration fixtures clean only repository rows under the `postgresql-test://integration/` URL prefix.
+
+### Optional root README processing
+
+Set `INDEX_README_ENABLED=false` in `.env` to index Python source only, or `true` (default) to include the root README. Restart/recreate the application after changing the variable, then re-index or refresh existing repositories; existing stored documentation chunks are not removed by changing the flag alone. Skipping README reduces embedding work and storage, and may lower LLM prompt usage on document-heavy queries at the expense of setup/usage answer quality.

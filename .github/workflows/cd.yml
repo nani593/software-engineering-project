@@ -1,0 +1,65 @@
+name: CD - Vercel release candidate
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-vercel-release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  release-candidate:
+    needs: ci
+    if: >-
+      ${{ always() && (
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+         needs.ci.result == 'success') ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         vars.VERCEL_CD_ENABLED == 'true')
+      ) }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Install pinned Vercel CLI
+        run: npm install --global vercel@69.10.0
+      - name: Prepare isolated deployment directory
+        run: python deploy/vercel/prepare.py "$RUNNER_TEMP/atlas-vercel" --defer-model-download
+      - name: Build production candidate without changing the live domain
+        working-directory: ${{ runner.temp }}/atlas-vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          ATLAS_RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -eu
+          : "${VERCEL_TOKEN:?Configure the production environment secret}"
+          : "${VERCEL_ORG_ID:?Configure the production environment variable}"
+          : "${VERCEL_PROJECT_ID:?Configure the production environment variable}"
+          result=$(vercel deploy --prod --skip-domain --yes --json --meta "atlasCommit=$ATLAS_RELEASE_SHA")
+          deployment_url=$(jq -er '.deployment | select(.readyState == "READY") | .url | select(startswith("https://"))' <<< "$result")
+          printf 'Candidate: %s\nCommit: %s\n' "$deployment_url" "$ATLAS_RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Verify health, repository search and capabilities before promoting in Vercel.\n' >> "$GITHUB_STEP_SUMMARY"

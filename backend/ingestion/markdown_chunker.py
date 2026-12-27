@@ -1,6 +1,7 @@
 """Bounded, line-addressable documentation from a checkout's root README."""
 
 import logging
+import os
 import re
 from io import StringIO
 from pathlib import Path
@@ -13,6 +14,16 @@ MAX_README_CHUNKS = 48
 MAX_README_CONTENT_BYTES = 4096
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+)")
 _FENCE = re.compile(r"^ {0,3}(\x60{3,}|~{3,})")
+
+
+def readme_ingestion_enabled() -> bool:
+    """Read the explicit ingestion toggle; preserve README support by default."""
+    value = os.getenv("INDEX_README_ENABLED", "true").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError("INDEX_README_ENABLED must be true or false.")
 
 
 def read_root_readme(checkout: str) -> tuple[str, str] | None:

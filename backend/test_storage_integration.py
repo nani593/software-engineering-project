@@ -5,10 +5,12 @@ name contains "test". Run them only with --run-integration.
 """
 
 import uuid
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, inspect, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -226,17 +228,22 @@ def test_database_connectivity(test_engine):
         extension_exists = connection.execute(
             text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
         ).scalar_one()
-        migration = connection.execute(
-            text(
-                "SELECT version_num FROM alembic_version "
-                "WHERE version_num = '0002_hybrid_search'"
-            )
-        ).scalar_one_or_none()
+        applied_heads = set(
+            connection.execute(
+                text("SELECT version_num FROM alembic_version")
+            ).scalars()
+        )
 
+    migrations = Path(__file__).resolve().parent / "storage" / "migrations"
+    expected_heads = set(ScriptDirectory(str(migrations)).get_heads())
     assert extension_exists is True
-    assert migration == "0002_hybrid_search"
+    assert expected_heads and applied_heads == expected_heads
     assert inspector.has_table("repositories")
     assert inspector.has_table("code_chunks")
+    repository_columns = {
+        column["name"] for column in inspector.get_columns("repositories")
+    }
+    assert "commit_sha" in repository_columns
     columns = {column["name"] for column in inspector.get_columns("code_chunks")}
     assert "search_vector" in columns
     indexes = inspector.get_indexes("code_chunks")

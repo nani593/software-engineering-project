@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "functions": {
+    "app.py": {
+      "maxDuration": 60,
+      "includeFiles": "{model/**,frontend/**}",
+      "excludeFiles": "{backend/test_*.py,backend/conftest.py,configs/**,docker/**,.github/**}"
+    }
+  },
+  "buildCommand": "python download_model.py"
+}

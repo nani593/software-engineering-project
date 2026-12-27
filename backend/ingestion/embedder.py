@@ -1,23 +1,44 @@
-from typing import Optional
+from __future__ import annotations
+
+import os
+from typing import TYPE_CHECKING, Optional
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer as SentenceTransformerModel
 
 from backend.ingestion.code_chunker import format_embedding_document
 
 DEFAULT_MODEL_NAME = "BAAI/bge-small-en-v1.5"
-BGE_QUERY_INSTRUCTION = (
-    "Represent this sentence for searching relevant passages: "
-)
+BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
+
+
+def SentenceTransformer(model_name: str):
+    """Import PyTorch only when the normal local backend is selected."""
+    from sentence_transformers import SentenceTransformer as load_model
+
+    return load_model(model_name)
 
 
 class CodeEmbedder:
     def __init__(
         self,
         model_name: str = DEFAULT_MODEL_NAME,
-        model: Optional[SentenceTransformer] = None,
+        model: Optional[SentenceTransformerModel] = None,
     ) -> None:
-        self.model = model if model is not None else SentenceTransformer(model_name)
+        if model is None:
+            if os.getenv("ATLAS_ONNX_MODEL_DIR"):
+                from backend.ingestion.onnx_model import OnnxBGE
+
+                if model_name != DEFAULT_MODEL_NAME:
+                    raise ValueError(
+                        "ONNX deployment supports only the pinned BGE model."
+                    )
+                model = OnnxBGE(os.environ["ATLAS_ONNX_MODEL_DIR"])
+            else:
+                model = SentenceTransformer(model_name)
+        self.model = model
         self.embedding_dimension = self.model.get_sentence_embedding_dimension()
         self.max_sequence_length = self.model.max_seq_length
 
@@ -40,13 +61,10 @@ class CodeEmbedder:
             raise TypeError("Each code chunk must be a dictionary.")
 
         required_fields = ("type", "file_path", "content")
-        missing_fields = [
-            field for field in required_fields if field not in chunk
-        ]
+        missing_fields = [field for field in required_fields if field not in chunk]
         if missing_fields:
             raise ValueError(
-                "Code chunk is missing required fields: "
-                + ", ".join(missing_fields)
+                "Code chunk is missing required fields: " + ", ".join(missing_fields)
             )
 
         for field in required_fields:
