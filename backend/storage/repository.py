@@ -1,5 +1,6 @@
 """Persistence operations for a repository's complete indexed snapshot."""
 
+import re
 from collections.abc import Sequence
 
 import numpy as np
@@ -31,6 +32,8 @@ def store_repository_chunks(
     repository_name: str,
     chunks: list[dict],
     embeddings: Sequence[Sequence[float]],
+    *,
+    commit_sha: str | None = None,
 ) -> Repository:
     """Atomically replace the indexed chunks for one repository.
 
@@ -38,6 +41,8 @@ def store_repository_chunks(
     """
     if not repository_url.strip() or not repository_name.strip():
         raise ValueError("Repository URL and name must not be empty.")
+    if commit_sha is not None and not re.fullmatch(r"[a-f0-9]{40}", commit_sha):
+        raise ValueError("Invalid snapshot commit SHA.")
     if len(chunks) != len(embeddings):
         raise ValueError("The number of chunks must match the number of embeddings.")
 
@@ -72,11 +77,14 @@ def store_repository_chunks(
         select(Repository).where(Repository.url == repository_url).with_for_update()
     )
     if repository is None:
-        repository = Repository(name=repository_name, url=repository_url)
+        repository = Repository(
+            name=repository_name, url=repository_url, commit_sha=commit_sha
+        )
         session.add(repository)
         session.flush()
     else:
         repository.name = repository_name
+        repository.commit_sha = commit_sha
         session.execute(
             delete(CodeChunk).where(CodeChunk.repository_id == repository.id)
         )

@@ -1,0 +1,45 @@
+name: CD - Vercel release candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-vercel-release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    if: github.ref == 'refs/heads/deploy/free-hosting'
+    uses: ./.github/workflows/ci.yml
+
+  release-candidate:
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Prepare isolated deployment directory
+        run: python deploy/vercel/prepare.py "$RUNNER_TEMP/atlas-vercel" --defer-model-download
+      - name: Build production candidate without changing the live domain
+        working-directory: ${{ runner.temp }}/atlas-vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          set -eu
+          : "${VERCEL_TOKEN:?Configure the production environment secret}"
+          : "${VERCEL_ORG_ID:?Configure the production environment variable}"
+          : "${VERCEL_PROJECT_ID:?Configure the production environment variable}"
+          deployment_url=$(npx --yes vercel@69.10.0 deploy --prod --skip-domain --yes)
+          printf 'Candidate: %s\n' "$deployment_url" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Verify health, repository search and capabilities before promoting in Vercel.\n' >> "$GITHUB_STEP_SUMMARY"

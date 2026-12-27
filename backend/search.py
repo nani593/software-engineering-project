@@ -171,6 +171,14 @@ def _rank_code(results, query: str, top_k: int):
     return [(chunk, score) for _, chunk, score in ranked[:top_k]]
 
 
+def _source_ref(chunk) -> str:
+    """Hosted snapshots pin citations to immutable commits; older indexes use HEAD."""
+    sha = getattr(getattr(chunk, "repository", None), "commit_sha", None)
+    if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha):
+        return sha
+    return "HEAD"
+
+
 def search_repository(
     repository_url: str,
     query: str,
@@ -229,7 +237,7 @@ def search_repository(
                         content=chunk.content,
                         score=score,
                         source_url=(
-                            f"{url}/blob/HEAD/{quote(chunk.file_path)}"
+                            f"{url}/blob/{_source_ref(chunk)}/{quote(chunk.file_path)}"
                             f"#L{chunk.start_line}-L{chunk.end_line}"
                         ),
                     )

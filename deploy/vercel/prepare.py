@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 from pathlib import Path
 
@@ -31,6 +32,8 @@ def prepare(
     for name in (
         "app.py",
         "hosted_ask.py",
+        "hosted_jobs.py",
+        "hosted_worker.py",
         "download_model.py",
         "requirements.txt",
         "vercel.json",
@@ -38,6 +41,21 @@ def prepare(
         ".python-version",
     ):
         shutil.copyfile(CONFIG / name, target / name)
+    dependencies = (
+        (CONFIG / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    )
+    (target / "pyproject.toml").write_text(
+        '[project]\nname = "code-atlas-hosted"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.12,<3.13"\n'
+        + "dependencies = [\n"
+        + "".join(
+            f"  {json.dumps(dependency)},\n"
+            for dependency in dependencies
+            if dependency.strip()
+        )
+        + ']\n\n[[tool.vercel.subscribers]]\nentrypoint = "hosted_worker"\n',
+        encoding="utf-8",
+    )
     shutil.copyfile(CONFIG / "index.html", target / "frontend/index.html")
     shutil.copyfile(CONFIG / "app.js", target / "frontend/public/app.js")
     if not defer_model_download:

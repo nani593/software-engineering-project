@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const histories = new Map(), drafts = new Map();
 let repos = [], current, mode = "search", action, pending;
 let hostedAskEnabled = false;
+let hostedIndexEnabled = false;
 const key = () => current.id + ":" + mode;
 const endpoint = () => "/repositories/" + current.id;
 
@@ -73,6 +74,7 @@ async function run(message, work) {
     pending = null;
     controls.forEach(el => el.disabled = false);
     $("ask").disabled = !hostedAskEnabled;
+    for (const id of ["add", "refresh", "start"]) $(id).disabled = !hostedIndexEnabled;
     $("cancel").textContent = "Cancel";
   }
 }
@@ -144,6 +146,7 @@ function showRepos(preferred) {
 }
 
 function openDialog(type) {
+  if (!hostedIndexEnabled || type === "delete") return;
   action = type;
   const add = type === "add", remove = type === "delete";
   const verb = add ? "Add repository" : remove ? "Remove index" : "Refresh index";
@@ -162,46 +165,63 @@ function openDialog(type) {
   $(add ? "url" : "cancel").focus();
 }
 
+// Hosted indexing returns a durable job immediately; a private worker processes it.
+async function requestJob(path, body) {
+  const response = await fetch(path, {
+    method: body ? "POST" : "GET", cache: "no-store", credentials: "same-origin",
+    signal: AbortSignal.any([pending.signal, AbortSignal.timeout(20000)]),
+    ...(body && {headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
+  });
+  const data = await response.json();
+  if (!response.ok) throw Error(isText(data?.detail) ? data.detail : `Request failed (${response.status}).`);
+  if (!isId(data?.id) || !["queued", "running", "succeeded", "failed"].includes(data?.status)) {
+    throw Error("Invalid indexing job response.");
+  }
+  return data;
+}
+
+function indexProgress(job) {
+  notice(job.status === "queued" ? "Indexing job queued..." : "Worker is indexing the public repository...", "busy");
+  const stop = element("button", "Stop waiting");
+  stop.onclick = () => pending.abort();
+  $("notice").append(stop);
+}
+
 $("confirm").onsubmit = async event => {
   event.preventDefault();
-  if (pending) return;
-  const add = action === "add", remove = action === "delete";
-  const url = $("url").value.trim();
-  const id = current?.id;
-  const path = add ? "/repositories" : endpoint() + (remove ? "" : "/refresh");
-  const message = remove ? "Removing index…" : "Indexing Python files… This can take several minutes.";
+  if (pending || !hostedIndexEnabled || action === "delete") return;
+  const add = action === "add";
+  const url = add ? $("url").value.trim() : current?.url;
+  if (!url) return;
   $("problem").hidden = false;
-  $("problem").className = "busy";
-  $("problem").textContent = message;
-  await run(message, async () => {
-    let result;
+  $("problem").textContent = "Submitting bounded indexing job...";
+  await run("Submitting indexing job...", async () => {
+    let job;
     try {
-      result = await api(path, remove ? "delete" : "index",
-        add ? {repository_url: url} : {}, add ? undefined : id);
+      job = await requestJob("/hosted-index/jobs", {repository_url: url, mode: add ? "add" : "refresh"});
     } catch (err) {
       $("problem").className = "error";
       $("problem").textContent = err.message;
       return;
     }
     $("dialog").close();
-    if (add) {
-      const {repository_id, repository_url} = result;
-      repos.push({id: repository_id, url: repository_url, name: repository_url.split("/").pop()});
-    } else {
-      forget(id);
-      if (remove) repos = repos.filter(repo => repo.id !== id);
+    const started = Date.now();
+    while (["queued", "running"].includes(job.status)) {
+      indexProgress(job);
+      if (pending.signal.aborted || Date.now() - started > 360000) {
+        throw Error("Stopped waiting. The background job may still finish; reload the repository list later.");
+      }
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      if (pending.signal.aborted) throw Error("Stopped waiting. The job may still finish.");
+      job = await requestJob("/hosted-index/jobs/" + job.id);
     }
-    // Keep the confirmed change visible even if the follow-up read fails.
-    try {
-      await load(result?.repository_id);
-    } catch (err) {
-      showRepos(result?.repository_id);
-      throw Error("Update saved. Could not synchronize the repository list. " + err.message);
+    if (job.status === "failed") throw Error(job.error || "Indexing failed; the prior snapshot was retained.");
+    if (!isId(job.repository_id) || !isCount(job.files_indexed) || !isCount(job.chunks_indexed)) {
+      throw Error("Invalid completed indexing result. Reload the repository list.");
     }
-    if (remove) return "Index removed.";
-    const files = result.files_indexed, chunks = result.chunks_indexed;
-    return "Indexed " + files + (files === 1 ? " file" : " files")
-      + " · " + chunks + (chunks === 1 ? " excerpt" : " excerpts");
+    forget(job.repository_id);
+    await load(job.repository_id);
+    return `Indexed ${job.files_indexed} files and ${job.chunks_indexed} excerpts.`;
   });
 };
 
@@ -351,14 +371,17 @@ $("clear").onclick = () => { histories.delete(key()); render(); };
 $("menu").onclick = () => sidebar(!$("sidebar").classList.contains("open"));
 async function checkCapabilities() {
   hostedAskEnabled = false;
+  hostedIndexEnabled = false;
   try {
     const response = await fetch("/capabilities", {cache: "no-store", credentials: "same-origin"});
     if (response.ok) {
       const data = await response.json();
       hostedAskEnabled = data.ask_enabled === true;
+      hostedIndexEnabled = data.indexing_enabled === true;
     }
   } catch { /* Search remains available if feature discovery fails. */ }
   $("ask").title = hostedAskEnabled ? "20 requests per UTC day" : "Not enabled";
+  for (const id of ["add", "refresh", "start"]) $(id).hidden = !hostedIndexEnabled;
   if (!hostedAskEnabled && mode === "ask") {
     mode = "search";
     if (current) render();

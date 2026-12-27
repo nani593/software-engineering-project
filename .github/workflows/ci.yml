@@ -4,6 +4,7 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -59,6 +60,31 @@ jobs:
 
       - name: Run tests
         run: python -m pytest --run-integration -q
+
+      - name: Install hosted queue SDK
+        run: python -m pip install --no-cache-dir 'vercel-queue[typed]==0.11.6'
+
+      - name: Prepare isolated hosted integration database
+        run: |
+          export PGPASSWORD=ci-password
+          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE atlas_index_test;"
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector;"
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 -c "CREATE ROLE atlas_preview LOGIN;"
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 -c "CREATE ROLE atlas_indexer LOGIN PASSWORD 'ci-indexer';"
+          DATABASE_URL=postgresql+psycopg://postgres:ci-password@localhost:5432/atlas_index_test alembic upgrade head
+          psql -h localhost -U postgres -d atlas_index_test -v ON_ERROR_STOP=1 -f deploy/vercel/index_jobs.sql
+
+      - name: Hosted deployment tests
+        env:
+          ATLAS_TEST_INDEXER_URL: postgresql+psycopg://atlas_indexer:ci-indexer@localhost:5432/atlas_index_test
+        run: python -m pytest -q deploy/vercel
+
+      - name: Validate deploy directory and JavaScript
+        run: |
+          python deploy/vercel/prepare.py "$RUNNER_TEMP/atlas-stage" --defer-model-download
+          node --check "$RUNNER_TEMP/atlas-stage/frontend/public/app.js"
+          test -f "$RUNNER_TEMP/atlas-stage/hosted_worker.py"
+          test ! -e "$RUNNER_TEMP/atlas-stage/.env"
 
       - name: Check pinned repository retrieval
         if: github.event_name == 'workflow_dispatch'

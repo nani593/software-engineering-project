@@ -34,3 +34,6 @@ Thumbs.db
 postman/
 # Optional local ONNX model assets (downloaded by deployment preparation)
 /model/
+
+# Isolated hosted queue SDK test dependencies
+/.queue-test-deps/

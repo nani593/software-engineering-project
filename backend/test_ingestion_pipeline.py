@@ -92,3 +92,26 @@ def test_invalid_url_never_clones(checkout):
     with pytest.raises(ValueError, match="Invalid GitHub"):
         pipeline.index_repository("https://example.com/repo", Mock())
     checkout.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_readme_ingestion_toggle(checkout, embedder, monkeypatch, enabled):
+    monkeypatch.setenv("INDEX_README_ENABLED", "true" if enabled else "false")
+    readme = Mock(return_value=("README.md", "# Project\nDescription."))
+    monkeypatch.setattr(pipeline, "read_root_readme", readme)
+    factory = sessionmaker(create_engine("sqlite://"))
+    embedder.embed_documents.return_value = np.eye(2 if enabled else 1, 384)
+    store = Mock(return_value=Mock(id=123))
+    monkeypatch.setattr(pipeline, "store_repository_chunks", store)
+    pipeline.index_repository(URL, factory, embedder=embedder)
+    chunks = embedder.embed_documents.call_args.args[0]
+    assert any(c["file_path"] == "src/app.py" for c in chunks)
+    assert any(c["file_path"] == "README.md" for c in chunks) is enabled
+    assert readme.call_count == int(enabled)
+
+
+def test_invalid_readme_toggle_fails_before_clone(checkout, embedder, monkeypatch):
+    monkeypatch.setenv("INDEX_README_ENABLED", "invalid")
+    with pytest.raises(ValueError, match="INDEX_README_ENABLED"):
+        pipeline.index_repository(URL, Mock(), embedder=embedder)
+    checkout.assert_not_called()
