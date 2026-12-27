@@ -6,6 +6,7 @@ let hostedAskEnabled = false;
 let askAvailability = "checking", modeChosen = false;
 let hostedIndexEnabled = false;
 let hasAuthSession = false;
+let accessRequestsEnabled = false, accessBusy = false;
 const key = () => current.id + ":" + mode;
 const endpoint = () => "/repositories/" + current.id;
 
@@ -405,6 +406,8 @@ $("cancel").onclick = () => pending ? pending.abort() : $("dialog").close();
 $("clear").onclick = () => { histories.delete(key()); render(); };
 $("menu").onclick = () => sidebar(!$("sidebar").classList.contains("open"));
 async function checkIdentity() {
+  accessRequestsEnabled = false;
+  $("manage-access").hidden = true;
   try {
     const response = await fetch("/auth/me", {cache: "no-store", credentials: "same-origin"});
     if (response.status === 401) {
@@ -416,8 +419,152 @@ async function checkIdentity() {
     hasAuthSession = data.session === true;
     $("logout").hidden = !hasAuthSession;
     $("apiDocs").hidden = data.role !== "admin";
+    accessRequestsEnabled = hasAuthSession && data.role === "admin" &&
+      data.access_requests_enabled === true;
+    $("manage-access").hidden = !accessRequestsEnabled;
   } catch { /* Authentication is enforced server-side. */ }
 }
+
+const accessStates = new Set(["pending", "approved", "rejected", "revoked", "expired"]);
+const validDecimal = value => typeof value === "string" &&
+  /^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
+const validAccessRecord = record => record && validDecimal(record.account_id) &&
+  validDecimal(record.revision) &&
+  typeof record.github_login === "string" &&
+  /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(record.github_login) &&
+  accessStates.has(record.status) && typeof record.managed_by_config === "boolean";
+
+function accessStatus(message, error = false) {
+  $("access-status").textContent = message;
+  $("access-status").classList.toggle("error", error);
+}
+
+function setAccessBusy(busy) {
+  accessBusy = busy;
+  $("access-refresh").disabled = busy;
+  for (const button of $("access-list").querySelectorAll("button"))
+    button.disabled = busy;
+}
+
+async function accessFetch(path, body) {
+  const response = await fetch(path, {
+    credentials: "same-origin", cache: "no-store",
+    signal: AbortSignal.timeout(15000),
+    ...(body && {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(body)})
+  });
+  if (response.status === 401) {
+    location.replace("/auth/sign-in");
+    throw Error("Sign-in required.");
+  }
+  if (response.status === 409) {
+    const error = Error("Request changed. Refresh and review before deciding.");
+    error.stale = true;
+    throw error;
+  }
+  if (response.status === 429)
+    throw Error("Viewer capacity reached. Revoke a viewer or try again later.");
+  if (!response.ok) {
+    if (response.status === 403 || response.status === 404) {
+      accessRequestsEnabled = false;
+      $("manage-access").hidden = true;
+    }
+    throw Error("Access requests are unavailable. Try again later.");
+  }
+  return response.json();
+}
+
+function renderAccessRequests(records) {
+  $("access-list").replaceChildren();
+  $("access-count").textContent = records.length + " request" + (records.length === 1 ? "" : "s");
+  if (!records.length) {
+    $("access-list").append(element("li", "No access requests."));
+    return;
+  }
+  for (const record of records) {
+    const row = element("li", undefined, "access-request");
+    const heading = element("div", undefined, "access-request-heading");
+    heading.append(
+      element("strong", record.github_login),
+      element("span", record.status, "access-request-badge")
+    );
+    const metadata = element("div",
+      "GitHub account " + record.account_id +
+        (record.managed_by_config ? " · Managed by configuration" : ""),
+      "access-request-meta");
+    row.append(heading, metadata);
+    if (!record.managed_by_config) {
+      const choices = record.status === "pending" ? ["approve","reject"] :
+        record.status === "approved" ? ["revoke"] : [];
+      const actions = element("div", undefined, "access-request-actions");
+      for (const decision of choices) {
+        const label = decision === "approve" ? "Approve viewer" :
+          decision === "reject" ? "Reject request" : "Revoke access";
+        const button = element("button", label, decision === "approve" ? "primary" : "danger");
+        button.type = "button";
+        button.dataset.accountId = record.account_id;
+        button.dataset.decision = decision;
+        button.setAttribute("aria-label", label + ": " + record.github_login);
+        button.disabled = accessBusy;
+        button.onclick = () => decideAccess(record, decision);
+        actions.append(button);
+      }
+      row.append(actions);
+    }
+    $("access-list").append(row);
+  }
+}
+
+async function fetchAccessRequests() {
+  const result = await accessFetch("/auth/access-requests");
+  if (!Array.isArray(result?.requests) || result.requests.length > 128 ||
+      !result.requests.every(validAccessRecord) ||
+      new Set(result.requests.map(record => record.account_id)).size !== result.requests.length)
+    throw Error("Invalid access request response.");
+  renderAccessRequests(result.requests);
+}
+
+async function loadAccessRequests() {
+  if (accessBusy || !accessRequestsEnabled) return;
+  setAccessBusy(true);
+  accessStatus("Loading access requests...");
+  try {
+    await fetchAccessRequests();
+    accessStatus("");
+  } catch (err) { accessStatus(err.message, true); }
+  finally { setAccessBusy(false); }
+}
+
+async function decideAccess(record, decision) {
+  if (accessBusy || !accessRequestsEnabled) return;
+  setAccessBusy(true);
+  accessStatus("Updating access request...");
+  try {
+    const result = await accessFetch("/auth/access-requests/decision", {
+      account_id:record.account_id, decision, expected_revision:record.revision
+    });
+    if (!validAccessRecord(result) || result.account_id !== record.account_id)
+      throw Error("The request may have changed. Refresh before retrying.");
+    // Refresh once as a consequence of this deliberate action; no polling.
+    await fetchAccessRequests();
+    accessStatus("Access request updated.");
+  } catch (err) {
+    if (err.stale) {
+      try {
+        await fetchAccessRequests();
+        accessStatus("Request changed. List refreshed; review before deciding.", true);
+      } catch { accessStatus(err.message, true); }
+    } else accessStatus(err.message, true);
+  } finally { setAccessBusy(false); }
+}
+
+$("manage-access").onclick = () => {
+  if (!accessRequestsEnabled) return;
+  $("access-dialog").showModal();
+  loadAccessRequests();
+};
+$("access-refresh").onclick = loadAccessRequests;
+$("access-close").onclick = () => $("access-dialog").close();
 
 $("logout").onclick = async () => {
   try {

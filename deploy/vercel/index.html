@@ -12,6 +12,7 @@
   <aside id="sidebar">
     <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 30 9 16 16 2 9Z" fill="#8262ed"/><path d="M2 14 16 21 30 14M2 20 16 27 30 20" fill="none" stroke="#5935c9" stroke-width="3.5" stroke-linejoin="round"/></svg>Code Atlas</div>
     <button id="add" class="primary" hidden disabled><span>＋</span> Add repository</button>
+    <button id="manage-access" type="button" aria-haspopup="dialog" hidden>Manage access</button>
     <div class="label">Repositories <span id="count"></span></div>
     <nav id="repos" aria-label="Repositories"></nav>
     <footer><button id="reload" title="Reload repository list"><i></i><span id="status">Connecting…</span> ↻</button><button id="logout" hidden>Sign out</button><a id="apiDocs" href="/docs" target="_blank" rel="noopener">API docs ↗</a></footer>
@@ -74,6 +75,20 @@
       <p id="problem" role="alert" hidden></p>
       <div class="row"><button type="button" id="cancel">Cancel</button><button id="submit" class="primary"></button></div>
     </form>
+  </dialog>
+  <dialog id="access-dialog" aria-labelledby="access-title">
+    <div class="row">
+      <h2 id="access-title">Viewer access requests</h2>
+      <button id="access-close" type="button">Close</button>
+    </div>
+    <p>Approve viewers to search indexed code. They cannot ask, index,
+      or manage access. Revoking access ends their approved viewer sessions.</p>
+    <div class="row">
+      <button id="access-refresh" type="button">Refresh requests</button>
+      <span id="access-count" aria-live="polite"></span>
+    </div>
+    <p id="access-status" role="status" aria-live="polite"></p>
+    <ul id="access-list" aria-label="Access requests"></ul>
   </dialog>
 </body>
 </html>

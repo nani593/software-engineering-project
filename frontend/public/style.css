@@ -144,3 +144,19 @@ input { display:block; background:var(--surface); margin:6px 0 22px; padding:12p
  #theme-toggle { justify-content:center; width:40px; padding:8px }
  #theme-toggle span { display:none }
 }
+
+
+#manage-access { border:1px solid var(--line); margin:0 0 18px; text-align:center }
+#access-dialog { width:min(660px,94%); max-height:min(90dvh,760px); overflow:auto }
+#access-dialog .row { flex-wrap:wrap }
+#access-dialog h2 { font-size:21px }
+#access-refresh,#access-close { border:1px solid var(--line); min-height:38px }
+#access-status { margin:12px 0; font-size:13px; overflow-wrap:anywhere }
+#access-list { list-style:none; margin:0; padding:0 }
+.access-request { border:1px solid var(--line); border-radius:12px; padding:13px; margin:8px 0 }
+.access-request-heading { display:flex; flex-wrap:wrap; gap:6px; align-items:center }
+.access-request-heading strong { overflow-wrap:anywhere }
+.access-request-badge { color:var(--violet); background:var(--soft); padding:3px 9px; border-radius:20px; font-size:12px; font-weight:600 }
+.access-request-meta { color:var(--dim); font-size:12px; margin:5px 0 9px; overflow-wrap:anywhere }
+.access-request-actions { display:flex; gap:7px; flex-wrap:wrap }
+.access-request-actions button { min-height:38px; border:1px solid var(--line) }

@@ -150,8 +150,8 @@ reopen access after the transition to proper identity.
 
 ### Invite changes and session revocation
 
-For **every** admin/viewer invite change (addition, removal, role change or
-re-invitation), rotate the environment's **non-secret**
+For **every static environment admin/viewer invite change** (addition,
+removal, role change or re-invitation), rotate the environment's **non-secret**
 `ATLAS_AUTH_SESSION_EPOCH` to a new unique 32-character lowercase hex value.
 Generate locally:
 
@@ -170,6 +170,13 @@ credentials and verify all older deployments/URLs remain protected or are
 retired with owner authorization. New env values do not retroactively
 invalidate old artifacts. Never clear durable login counters, grant admin,
 relax cookie flags or switch to Basic as a revocation shortcut.
+
+Ordinary approved dynamic viewer access requests use their own per-approval
+grant identity instead of changing these env invite lists. With the feature
+opted in after owner-run migration, the existing admin reviews requests and
+revokes dynamic sessions without deploying per person or rotating the global
+epoch. See [ACCESS_REQUESTS.md](ACCESS_REQUESTS.md) for the workflow, limits,
+release and disable/rollback gates. Static roles still use the process above.
 
 ## 4. CI / source-of-truth workflow
 

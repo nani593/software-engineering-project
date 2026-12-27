@@ -138,6 +138,13 @@ jobs:
           PGPASSWORD=ci-password psql -h localhost -U postgres -d atlas_index_test \
             -v ON_ERROR_STOP=1 -c "ALTER ROLE atlas_auth PASSWORD 'ci-auth';"
 
+      - name: Verify owner-run additive viewer access upgrade and rollback
+        env:
+          ATLAS_TEST_ACCESS_UPGRADE: "true"
+        run: >-
+          python -m pytest -q
+          deploy/vercel/test_hosted_access_requests.py::test_owner_access_upgrade_preserves_static_session_and_grants
+
       - name: Cache pinned model assets
         id: model-cache
         uses: actions/cache@v4
