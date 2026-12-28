@@ -145,6 +145,13 @@ jobs:
           python -m pytest -q
           deploy/vercel/test_hosted_access_requests.py::test_owner_access_upgrade_preserves_static_session_and_grants
 
+      - name: Verify owner-run additive client OAuth admission upgrade
+        env:
+          ATLAS_TEST_CLIENT_LIMITS_UPGRADE: "true"
+        run: >-
+          python -m pytest -q
+          deploy/vercel/test_client_oauth_limits.py::test_owner_client_admission_additive_upgrade
+
       - name: Cache pinned model assets
         id: model-cache
         uses: actions/cache@v4

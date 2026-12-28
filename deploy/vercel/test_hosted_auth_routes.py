@@ -678,3 +678,124 @@ def test_access_request_quota_returns_429_without_session(access_hosted, monkeyp
     assert result.status_code == 429
     assert "Max-Age=0" in result.headers["set-cookie"]
     create.assert_not_called()
+
+@pytest.mark.parametrize("route,purpose", [
+    ("/auth/login", "signin"),
+    ("/auth/request-access", "access_request"),
+])
+def test_client_quota_uses_verified_edge_source(
+    access_hosted, monkeypatch, route, purpose
+):
+    mod, client = access_hosted
+    monkeypatch.setenv("ATLAS_HOSTED_CLIENT_LIMITS_ENABLED", "true")
+    monkeypatch.setenv("VERCEL", "1")
+    store = Mock()
+    monkeypatch.setattr(mod.auth.sessions, "store_oauth_state", store)
+    for ip in ("192.0.2.1", "::ffff:192.0.2.1", "192.0.2.2"):
+        assert client.get(route, headers={
+            "x-forwarded-for": ip, "sec-fetch-site": "same-origin",
+            "x-real-ip": "198.51.100.99",
+        }).status_code == 303
+    keys = [c.kwargs["client_key"] for c in store.call_args_list]
+    assert keys[0] == keys[1] != keys[2]
+    assert all(isinstance(k, bytes) and len(k) == 32 for k in keys)
+    assert all(c.kwargs["purpose"] == purpose for c in store.call_args_list)
+
+
+def test_ipv6_prefix_and_untrusted_headers(access_hosted, monkeypatch):
+    mod, client = access_hosted
+    monkeypatch.setenv("ATLAS_HOSTED_CLIENT_LIMITS_ENABLED", "true")
+    monkeypatch.setenv("VERCEL", "1")
+    store = Mock()
+    monkeypatch.setattr(mod.auth.sessions, "store_oauth_state", store)
+    for headers in [
+        {"x-forwarded-for": "2001:db8:abcd:1::1"},
+        {"x-forwarded-for": "2001:db8:abcd:1::2"},
+        {"x-forwarded-for": "2001:db8:abcd:2::1"},
+        {},
+        {"x-forwarded-for": "192.0.2.1, 192.0.2.2"},
+        {"x-real-ip": "192.0.2.3"},
+        {"x-forwarded-for": "fe80::1%scope"},
+    ]:
+        assert client.get("/auth/login", headers=headers).status_code == 303
+    keys = [c.kwargs["client_key"] for c in store.call_args_list]
+    assert keys[0] == keys[1] != keys[2]
+    assert keys[3] == keys[4] == keys[5] == keys[6]
+    monkeypatch.delenv("VERCEL")
+    assert client.get("/auth/login", headers={
+        "x-forwarded-for": "192.0.2.1",
+    }).status_code == 303
+    assert store.call_args.kwargs["client_key"] == keys[3]
+
+
+def test_cross_site_login_does_not_consume_quota(hosted, monkeypatch):
+    mod, client = hosted
+    store = Mock()
+    monkeypatch.setattr(mod.auth.sessions, "store_oauth_state", store)
+    result = client.get("/auth/login", headers={"sec-fetch-site": "cross-site"})
+    assert result.status_code == 303
+    assert result.headers["location"] == "/auth/sign-in"
+    assert "set-cookie" not in result.headers
+    store.assert_not_called()
+
+
+@pytest.mark.parametrize("route,message", [
+    ("/auth/login", "Too many sign-in attempts"),
+    ("/auth/request-access", "Too many access request attempts"),
+])
+def test_oauth_limit_shows_branded_retry_page(
+    access_hosted, monkeypatch, route, message
+):
+    mod, client = access_hosted
+    monkeypatch.setattr(
+        mod.auth.sessions, "store_oauth_state",
+        Mock(side_effect=mod.auth.sessions.SessionStoreRateLimited("limited")),
+    )
+    result = client.get(route)
+    assert result.status_code == 429
+    assert result.headers["content-type"].startswith("text/html")
+    assert message in result.text
+    assert "Request access with GitHub" in result.text
+    assert "role=\"alert\"" in result.text
+    assert "unsafe-inline" not in result.headers["content-security-policy"]
+    assert "retry-after" not in result.headers
+    assert "location" not in result.headers
+    assert "set-cookie" not in result.headers
+
+
+def test_api_docs_link_hidden_until_role_resolved():
+    from pathlib import Path
+
+    markup = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+    assert 'id="apiDocs" hidden href="/docs"' in markup
+
+
+def test_client_source_diagnostics_are_bounded_and_redacted(
+    access_hosted, monkeypatch, caplog
+):
+    mod, client = access_hosted
+    monkeypatch.setenv("ATLAS_HOSTED_CLIENT_LIMITS_ENABLED", "true")
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setattr(mod.auth.sessions, "store_oauth_state", Mock())
+    mod.auth._report_client_source.cache_clear()
+    try:
+        with caplog.at_level("INFO", logger=mod.auth.__name__):
+            for headers in (
+                {"x-forwarded-for": "192.0.2.1"},
+                {"x-forwarded-for": "192.0.2.2"},
+                {"x-forwarded-for": "2001:db8::1"},
+                {},
+                {},
+            ):
+                assert client.get("/auth/login", headers=headers).status_code == 303
+        messages = [
+            r.message for r in caplog.records
+            if r.message.startswith("oauth_client_admission_source=")
+        ]
+        assert sorted(messages) == [
+            "oauth_client_admission_source=fallback",
+            "oauth_client_admission_source=ipv4",
+            "oauth_client_admission_source=ipv6",
+        ]
+    finally:
+        mod.auth._report_client_source.cache_clear()
