@@ -480,3 +480,26 @@ def test_real_postgres_sessions_and_one_use_state(monkeypatch):
         store.cleanup_expired()
         engine.dispose()
         store.auth_engine.cache_clear()
+
+def test_client_quota_is_required_when_enabled(db, monkeypatch):
+    connection, calls = db
+    monkeypatch.setenv("ATLAS_HOSTED_CLIENT_LIMITS_ENABLED", "true")
+    state, binding, verifier = ("s" * 43, "b" * 43, "v" * 86)
+    with pytest.raises(ValueError):
+        store.store_oauth_state(state, binding, verifier)
+    assert calls == []
+    def execute(sql, params=None):
+        result = MagicMock()
+        calls.append((str(sql), params or {}))
+        result.scalar_one.return_value = (
+            True if "reserve_client_oauth" in str(sql) else 0
+        )
+        return result
+    connection.execute.side_effect = execute
+    store.store_oauth_state(state, binding, verifier, client_key=b"a" * 32)
+    assert any(
+        "reserve_client_oauth" in sql and params == {
+            "purpose": "signin", "client": b"a" * 32
+        } for sql, params in calls
+    )
+    assert not any("reserve_login()" in sql for sql, _ in calls)

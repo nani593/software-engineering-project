@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
+import ipaddress
 import os
 import re
 from dataclasses import dataclass
@@ -245,6 +247,16 @@ _SIGN_IN_HTML = f"""<!doctype html>
 _SIGN_IN_ERROR = (
     '<p class="auth-error" role="alert">Sign-in was unsuccessful. Please try again.</p>'
 )
+_LOGIN_RATE_LIMIT = (
+    '<p class="auth-error" role="alert">Too many sign-in attempts. '
+    "Please wait a minute before trying again. If the limit persists, "
+    "try after the next UTC hour.</p>"
+)
+_ACCESS_RATE_LIMIT = (
+    '<p class="auth-error" role="alert">Too many access request attempts. '
+    "Please wait a minute before trying again. If the limit persists, "
+    "try after the next UTC hour.</p>"
+)
 _ACCESS_REQUEST_LINK = (
     '<a class="request-link" href="/auth/request-access">Request access with GitHub</a>'
 )
@@ -322,10 +334,19 @@ def _clear_binding(response: Response) -> None:
 
 
 def _sign_in_response(
-    *, failed: bool = False, show_request: bool = False, requested: bool = False
+    *,
+    failed: bool = False,
+    show_request: bool = False,
+    requested: bool = False,
+    limited: Literal["signin", "access_request"] | None = None,
 ) -> HTMLResponse:
+    error = (
+        _LOGIN_RATE_LIMIT if limited == "signin"
+        else _ACCESS_RATE_LIMIT if limited == "access_request"
+        else _SIGN_IN_ERROR if failed else ""
+    )
     content = (
-        _SIGN_IN_HTML.replace("<!--SIGN_IN_ERROR-->", _SIGN_IN_ERROR if failed else "")
+        _SIGN_IN_HTML.replace("<!--SIGN_IN_ERROR-->", error)
         .replace(
             "<!--ACCESS_REQUEST_STATUS-->", _ACCESS_REQUEST_STATUS if requested else ""
         )
@@ -337,7 +358,7 @@ def _sign_in_response(
     return security_headers(
         HTMLResponse(
             content,
-            status_code=403 if failed else 200,
+            status_code=429 if limited else 403 if failed else 200,
             headers={"Content-Security-Policy": _SIGN_IN_CSP},
         )
     )
@@ -408,28 +429,52 @@ async def sign_in_page(request: Request):
     return response
 
 
-def _start_oauth(settings: AuthSettings, purpose: Literal["signin", "access_request"]):
+def _client_quota_key(request: Request, secret: str) -> bytes:
+    """HMAC a platform-derived IPv4 address or IPv6 /64; never store raw IPs."""
+    # Only trust Vercel's overwritten edge header in the Vercel runtime.
+    # Duplicate, malformed, absent, and non-Vercel inputs share one bucket.
+    values = request.headers.getlist("x-forwarded-for")
+    identity = b"unknown"
+    if os.getenv("VERCEL") == "1" and len(values) == 1:
+        value = values[0]
+        if len(value) <= 45 and "%" not in value:
+            try:
+                address = ipaddress.ip_address(value)
+                if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+                    address = address.ipv4_mapped
+                if isinstance(address, ipaddress.IPv4Address):
+                    identity = b"ipv4:" + address.packed
+                else:
+                    network = ipaddress.IPv6Network((address, 64), strict=False)
+                    identity = b"ipv6-64:" + network.network_address.packed
+            except ValueError:
+                pass
+    return hmac.new(
+        secret.encode("utf-8"), b"code-atlas/oauth-client/v1\0" + identity,
+        hashlib.sha256,
+    ).digest()
+
+
+def _start_oauth(
+    request: Request, settings: AuthSettings,
+    purpose: Literal["signin", "access_request"],
+):
     try:
         attempt = create_authorization_attempt(settings.oauth)
         binding = sessions.new_browser_binding()
+        kwargs = {}
         if settings.access_requests_enabled:
-            sessions.store_oauth_state(
-                attempt.state, binding, attempt.code_verifier, purpose=purpose
+            kwargs["purpose"] = purpose
+        if sessions.client_limits_enabled():
+            kwargs["client_key"] = _client_quota_key(
+                request, settings.oauth.client_secret
             )
-        else:
-            sessions.store_oauth_state(attempt.state, binding, attempt.code_verifier)
+        sessions.store_oauth_state(
+            attempt.state, binding, attempt.code_verifier, **kwargs
+        )
     except sessions.SessionStoreRateLimited:
-        return security_headers(
-            JSONResponse(
-                {
-                    "detail": (
-                        "Access request minute/hour limit reached. Try again later."
-                        if purpose == "access_request"
-                        else "Login minute/hour limit reached. Try again later."
-                    )
-                },
-                status_code=429,
-            )
+        return _sign_in_response(
+            show_request=settings.access_requests_enabled, limited=purpose
         )
     except (sessions.SessionStoreUnavailable, sessions.SessionStoreCapacity):
         return unavailable()
@@ -448,7 +493,11 @@ def _start_oauth(settings: AuthSettings, purpose: Literal["signin", "access_requ
 
 @ROUTER.get("/auth/login", include_in_schema=False)
 def start_login(request: Request):
-    return _start_oauth(_settings(request), "signin")
+    site = request.headers.get("sec-fetch-site")
+    if site is not None and site not in {"same-origin", "none"}:
+        # External links reach the branded page without consuming a login slot.
+        return security_headers(RedirectResponse("/auth/sign-in", status_code=303))
+    return _start_oauth(request, _settings(request), "signin")
 
 
 @ROUTER.get("/auth/request-access", include_in_schema=False)
@@ -471,7 +520,7 @@ def start_access_request(request: Request):
         )
     # Intent is bound to the one-use OAuth state at initiation, not read from
     # any user-controlled callback query parameter.
-    return _start_oauth(settings, "access_request")
+    return _start_oauth(request, settings, "access_request")
 
 
 @ROUTER.get("/auth/callback", include_in_schema=False)

@@ -45,7 +45,7 @@ class SessionStoreUnavailable(RuntimeError):
 
 
 class SessionStoreRateLimited(RuntimeError):
-    """Durable admission denied by the global login budget."""
+    """Durable admission denied by a client or global login budget."""
 
 
 class DynamicViewerDenied(RuntimeError):
@@ -63,6 +63,12 @@ def _is_token(value: object) -> bool:
 def access_requests_enabled() -> bool:
     return (
         os.getenv("ATLAS_HOSTED_ACCESS_REQUESTS_ENABLED", "").strip().lower() == "true"
+    )
+
+
+def client_limits_enabled() -> bool:
+    return (
+        os.getenv("ATLAS_HOSTED_CLIENT_LIMITS_ENABLED", "").strip().lower() == "true"
     )
 
 
@@ -178,7 +184,12 @@ WHERE s.token_hash = expired.token_hash
 
 
 def store_oauth_state(
-    state: str, browser_binding: str, code_verifier: str, *, purpose: str | None = None
+    state: str,
+    browser_binding: str,
+    code_verifier: str,
+    *,
+    purpose: str | None = None,
+    client_key: bytes | None = None,
 ) -> None:
     """Persist bounded browser-bound state and explicit opt-in OAuth intent."""
     if (
@@ -196,13 +207,26 @@ def store_oauth_state(
     ):
         raise ValueError("Invalid OAuth state material.")
     request_flow = purpose == "access_request"
+    use_client_limits = client_limits_enabled()
+    if use_client_limits != (client_key is not None) or (
+        client_key is not None
+        and (not isinstance(client_key, bytes) or len(client_key) != 32)
+    ):
+        raise ValueError("Invalid OAuth admission configuration.")
     with _transaction() as connection:
-        quota_sql = (
-            "SELECT atlas_auth_data.reserve_access_quota('login')"
-            if request_flow
-            else "SELECT atlas_auth_data.reserve_login()"
-        )
-        admitted = connection.execute(text(quota_sql)).scalar_one()
+        if use_client_limits:
+            admitted = connection.execute(
+                text("SELECT atlas_auth_data.reserve_client_oauth(:purpose, :client)"),
+                {"purpose": "access_request" if request_flow else "signin",
+                 "client": client_key},
+            ).scalar_one()
+        else:
+            quota_sql = (
+                "SELECT atlas_auth_data.reserve_access_quota('login')"
+                if request_flow
+                else "SELECT atlas_auth_data.reserve_login()"
+            )
+            admitted = connection.execute(text(quota_sql)).scalar_one()
         if admitted is not True:
             raise SessionStoreRateLimited(
                 "Login attempt limit reached. Try again later."
