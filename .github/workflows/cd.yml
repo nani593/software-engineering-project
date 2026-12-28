@@ -59,7 +59,25 @@ jobs:
           : "${VERCEL_TOKEN:?Configure the production environment secret}"
           : "${VERCEL_ORG_ID:?Configure the production environment variable}"
           : "${VERCEL_PROJECT_ID:?Configure the production environment variable}"
-          result=$(vercel deploy --prod --skip-domain --yes --json --meta "atlasCommit=$ATLAS_RELEASE_SHA")
-          deployment_url=$(jq -er '.deployment | select(.readyState == "READY") | .url | select(startswith("https://"))' <<< "$result")
+          release_run="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          # Resolve the exact attempt from the deployment listing, not stdout.
+          vercel deploy --prod --skip-domain --yes --json \
+            --meta "atlasCommit=$ATLAS_RELEASE_SHA" \
+            --meta "atlasReleaseRun=$release_run" >/dev/null
+          deployment_url=""
+          for attempt in 1 2 3 4 5; do
+            if listing=$(vercel ls "$VERCEL_PROJECT_ID" --json \
+              --meta "atlasCommit=$ATLAS_RELEASE_SHA" \
+              --meta "atlasReleaseRun=$release_run") &&
+              deployment_url=$(python "$GITHUB_WORKSPACE/deploy/vercel/candidate_output.py" \
+                "$ATLAS_RELEASE_SHA" "$release_run" <<< "$listing"); then
+              break
+            fi
+            if [ "$attempt" -lt 5 ]; then sleep 3; fi
+          done
+          if [ -z "$deployment_url" ]; then
+            echo "::error::Deployment submitted but exact READY candidate verification failed. Inspect Vercel by atlasCommit and atlasReleaseRun before retrying."
+            exit 1
+          fi
           printf 'Candidate: %s\nCommit: %s\n' "$deployment_url" "$ATLAS_RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
           printf 'Verify health, repository search and capabilities before promoting in Vercel.\n' >> "$GITHUB_STEP_SUMMARY"

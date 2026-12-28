@@ -135,7 +135,7 @@ supported.
 | `ATLAS_GITHUB_ADMIN_IDS`, `ATLAS_GITHUB_VIEWER_IDS`, `ATLAS_AUTH_SESSION_EPOCH`, `ATLAS_AUTH_MODE` | per-project server-side configuration | verified numeric invite IDs, unique non-secret epoch, explicit `basic` or `github`; never fallback |
 | `ATLAS_HOSTED_ASK_ENABLED`, `ATLAS_HOSTED_INDEX_ENABLED`, `INDEX_README_ENABLED` | Vercel Production configuration | non-secret flags; explicit true/false values |
 | `VERCEL_TOKEN` | GitHub environment `production`, secret | scope and expiry limited to authorized releases |
-| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | GitHub environment `production`, variables | project routing metadata |
+| `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | GitHub repository variables | project routing metadata |
 | `VERCEL_CD_ENABLED` | GitHub repository variable | opt in to automatic candidate creation after successful main CI; leave unset for manual-only |
 
 Do not give the application the Neon owner URL, grant a table-owning role to
@@ -195,8 +195,12 @@ release and disable/rollback gates. Static roles still use the process above.
 4. A successful `main` push may trigger the `CD - Vercel release candidate`
    workflow only if opted in; a manual CD dispatch first runs CI. The workflow
    checks out the tested commit, stages source via `prepare.py`, builds with
-   pinned Vercel CLI and `--prod --skip-domain` and reports candidate URL and
-   commit. **It does not automatically promote or perform authenticated
+   pinned Vercel CLI and `--prod --skip-domain`. It tags each deployment with
+   `atlasCommit` and `atlasReleaseRun` (Actions run ID and attempt), verifies
+   exactly one unpublished READY production candidate using the Vercel listing,
+   and reports candidate URL and commit. If reporting fails after a successful
+   deployment, inspect the exact tags in Vercel before retrying to avoid duplicate
+   builds. **It does not automatically promote or perform authenticated
    application smoke tests.** Do not enable a second independent Git
    production-auto-assignment workflow that could bypass this gate.
 5. Treat local development and hosted as two deployment targets with shared
