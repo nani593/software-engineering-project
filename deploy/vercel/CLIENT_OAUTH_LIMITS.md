@@ -17,6 +17,9 @@ user-agent, cookies or arbitrary proxy headers). A trusted single IPv4 or
 IPv6 /64 is HMACed with domain separation using the existing server-side
 GitHub client secret; raw addresses, emails and provider tokens are not stored.
 Missing/malformed or non-Vercel headers use one restrictive shared key.
+The runtime logs only a fixed source classification once per process; an
+unexpected fallback warning warrants checking Vercel system variables and
+edge headers before relying on the new quotas. No IPs or keyed digests are logged.
 Clients behind the same NAT share a budget; a distributed attack can still
 exhaust global safety ceilings. These are admission limits, not identity
 authentication. See [Vercel header documentation](https://vercel.com/docs/headers/request-headers#x-forwarded-for).

@@ -768,3 +768,34 @@ def test_api_docs_link_hidden_until_role_resolved():
 
     markup = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
     assert 'id="apiDocs" hidden href="/docs"' in markup
+
+
+def test_client_source_diagnostics_are_bounded_and_redacted(
+    access_hosted, monkeypatch, caplog
+):
+    mod, client = access_hosted
+    monkeypatch.setenv("ATLAS_HOSTED_CLIENT_LIMITS_ENABLED", "true")
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setattr(mod.auth.sessions, "store_oauth_state", Mock())
+    mod.auth._report_client_source.cache_clear()
+    try:
+        with caplog.at_level("INFO", logger=mod.auth.__name__):
+            for headers in (
+                {"x-forwarded-for": "192.0.2.1"},
+                {"x-forwarded-for": "192.0.2.2"},
+                {"x-forwarded-for": "2001:db8::1"},
+                {},
+                {},
+            ):
+                assert client.get("/auth/login", headers=headers).status_code == 303
+        messages = [
+            r.message for r in caplog.records
+            if r.message.startswith("oauth_client_admission_source=")
+        ]
+        assert sorted(messages) == [
+            "oauth_client_admission_source=fallback",
+            "oauth_client_admission_source=ipv4",
+            "oauth_client_admission_source=ipv6",
+        ]
+    finally:
+        mod.auth._report_client_source.cache_clear()

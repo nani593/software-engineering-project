@@ -30,6 +30,8 @@ def quota_db():
         or scoped.username != "atlas_auth"
     ):
         pytest.fail("Refusing to use a non-disposable database.")
+    owner_dsn = owner_dsn.replace("postgresql+psycopg://", "postgresql://", 1)
+    scoped_dsn = scoped_dsn.replace("postgresql+psycopg://", "postgresql://", 1)
     with psycopg.connect(owner_dsn) as conn:
         legacy_before = conn.execute(
             "SELECT * FROM atlas_auth_data.login_quota"
@@ -151,6 +153,7 @@ def test_owner_client_admission_additive_upgrade():
     class RollbackMigration(Exception):
         pass
 
+    owner_dsn = owner_dsn.replace("postgresql+psycopg://", "postgresql://", 1)
     with psycopg.connect(owner_dsn) as conn:
 
         def absent():

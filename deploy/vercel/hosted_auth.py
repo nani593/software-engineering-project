@@ -6,9 +6,11 @@ import base64
 import hashlib
 import hmac
 import ipaddress
+import logging
 import os
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -38,6 +40,8 @@ else:
     )
     from hosted_role_policy import GitHubRolePolicy, Role
 
+
+logger = logging.getLogger(__name__)
 
 SESSION_COOKIE = "__Host-atlas_session"
 BINDING_COOKIE = "__Host-atlas_oauth"
@@ -429,12 +433,22 @@ async def sign_in_page(request: Request):
     return response
 
 
+@lru_cache(maxsize=3)
+def _report_client_source(source: str) -> None:
+    """Fixed, low-volume classification only; never log an address or HMAC."""
+    if source == "fallback":
+        logger.warning("oauth_client_admission_source=fallback")
+    else:
+        logger.info("oauth_client_admission_source=%s", source)
+
+
 def _client_quota_key(request: Request, secret: str) -> bytes:
     """HMAC a platform-derived IPv4 address or IPv6 /64; never store raw IPs."""
     # Only trust Vercel's overwritten edge header in the Vercel runtime.
     # Duplicate, malformed, absent, and non-Vercel inputs share one bucket.
     values = request.headers.getlist("x-forwarded-for")
     identity = b"unknown"
+    source = "fallback"
     if os.getenv("VERCEL") == "1" and len(values) == 1:
         value = values[0]
         if len(value) <= 45 and "%" not in value:
@@ -444,11 +458,14 @@ def _client_quota_key(request: Request, secret: str) -> bytes:
                     address = address.ipv4_mapped
                 if isinstance(address, ipaddress.IPv4Address):
                     identity = b"ipv4:" + address.packed
+                    source = "ipv4"
                 else:
                     network = ipaddress.IPv6Network((address, 64), strict=False)
                     identity = b"ipv6-64:" + network.network_address.packed
+                    source = "ipv6"
             except ValueError:
                 pass
+    _report_client_source(source)
     return hmac.new(
         secret.encode("utf-8"), b"code-atlas/oauth-client/v1\0" + identity,
         hashlib.sha256,
