@@ -27,7 +27,9 @@ SESSION_TTL_SECONDS = 8 * 60 * 60
 GLOBAL_LOGIN_MINUTE_LIMIT = 6
 GLOBAL_LOGIN_HOUR_LIMIT = 30
 MAX_PENDING_STATES = 128
+MAX_PENDING_REQUEST_STATES = 32
 MAX_SESSIONS = 128
+MAX_DYNAMIC_VIEWER_SESSIONS = 64
 MAX_TOTAL_SESSION_ROWS = 1024
 MAX_SESSIONS_PER_ACCOUNT = 5
 _CLEANUP_LIMIT = 128
@@ -46,12 +48,29 @@ class SessionStoreRateLimited(RuntimeError):
     """Durable admission denied by the global login budget."""
 
 
+class DynamicViewerDenied(RuntimeError):
+    """The verified account is no longer an approved dynamic viewer."""
+
+
 class SessionStoreCapacity(RuntimeError):
     """Bounded login/session storage is temporarily full."""
 
 
 def _is_token(value: object) -> bool:
     return isinstance(value, str) and _URL_TOKEN.fullmatch(value) is not None
+
+
+def access_requests_enabled() -> bool:
+    return (
+        os.getenv("ATLAS_HOSTED_ACCESS_REQUESTS_ENABLED", "").strip().lower() == "true"
+    )
+
+
+def _access_state_digest(state: str) -> bytes:
+    # Legacy callbacks cannot reinterpret request intent as sign-in.
+    return hashlib.sha256(
+        b"code-atlas/access-state/v1\0" + state.encode("ascii")
+    ).digest()
 
 
 def _digest(value: str) -> bytes:
@@ -66,13 +85,15 @@ def session_epoch() -> str:
     return epoch
 
 
-def _session_hashes(token: str) -> tuple[bytes, bytes]:
-    # Capture the epoch once, and keep token and epoch hashes domain-separated.
-    # Epoch changes revoke earlier sessions regardless of allowlist changes.
+def _session_hashes(token: str, *, dynamic_viewer: bool = False) -> tuple[bytes, bytes]:
     epoch = bytes.fromhex(session_epoch())
-    token_hash = hashlib.sha256(
-        b"code-atlas/session/v1\0" + epoch + b"\0" + token.encode("ascii")
-    ).digest()
+    # Dynamic viewer tokens never work in an old/disabled static-only deployment.
+    domain = (
+        b"code-atlas/dynamic-viewer-session/v1\0"
+        if dynamic_viewer
+        else b"code-atlas/session/v1\0"
+    )
+    token_hash = hashlib.sha256(domain + epoch + b"\0" + token.encode("ascii")).digest()
     epoch_hash = hashlib.sha256(b"code-atlas/session-epoch/v1\0" + epoch).digest()
     return token_hash, epoch_hash
 
@@ -156,19 +177,32 @@ WHERE s.token_hash = expired.token_hash
 """
 
 
-def store_oauth_state(state: str, browser_binding: str, code_verifier: str) -> None:
-    """Persist a bounded, short-lived state bound to this browser."""
+def store_oauth_state(
+    state: str, browser_binding: str, code_verifier: str, *, purpose: str | None = None
+) -> None:
+    """Persist bounded browser-bound state and explicit opt-in OAuth intent."""
     if (
         not _is_token(state)
         or not _is_token(browser_binding)
         or not isinstance(code_verifier, str)
         or _PKCE_VERIFIER.fullmatch(code_verifier) is None
+        or (
+            purpose is not None
+            and (
+                not access_requests_enabled()
+                or purpose not in {"signin", "access_request"}
+            )
+        )
     ):
         raise ValueError("Invalid OAuth state material.")
+    request_flow = purpose == "access_request"
     with _transaction() as connection:
-        admitted = connection.execute(
-            text("SELECT atlas_auth_data.reserve_login()")
-        ).scalar_one()
+        quota_sql = (
+            "SELECT atlas_auth_data.reserve_access_quota('login')"
+            if request_flow
+            else "SELECT atlas_auth_data.reserve_login()"
+        )
+        admitted = connection.execute(text(quota_sql)).scalar_one()
         if admitted is not True:
             raise SessionStoreRateLimited(
                 "Login attempt limit reached. Try again later."
@@ -177,29 +211,43 @@ def store_oauth_state(state: str, browser_binding: str, code_verifier: str) -> N
             text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": _STATE_LOCK}
         )
         connection.execute(text(_CLEAN_STATES), {"limit": _CLEANUP_LIMIT})
-        count = connection.execute(
-            text("SELECT count(*) FROM atlas_auth_data.oauth_states")
-        ).scalar_one()
-        if count >= MAX_PENDING_STATES:
+        # The new request flow cannot crowd out ordinary owner sign-in.
+        count_sql = "SELECT count(*) FROM atlas_auth_data.oauth_states"
+        limit = MAX_PENDING_STATES
+        if request_flow:
+            count_sql += " WHERE purpose = 'access_request'"
+            limit = MAX_PENDING_REQUEST_STATES
+        elif purpose is not None:
+            count_sql += " WHERE purpose IS NULL OR purpose = 'signin'"
+        count = connection.execute(text(count_sql)).scalar_one()
+        if count >= limit:
             raise SessionStoreCapacity("Authentication temporarily busy.")
-        connection.execute(
-            text(
+        params = {
+            "state": _access_state_digest(state) if request_flow else _digest(state),
+            "browser": _digest(browser_binding),
+            "verifier": code_verifier,
+            "ttl": OAUTH_STATE_TTL_SECONDS,
+        }
+        if purpose is None:
+            statement = (
                 "INSERT INTO atlas_auth_data.oauth_states "
                 "(state_hash, browser_hash, code_verifier, expires_at) "
                 "VALUES (:state, :browser, :verifier, clock_timestamp() + "
                 "(:ttl * interval '1 second'))"
-            ),
-            {
-                "state": _digest(state),
-                "browser": _digest(browser_binding),
-                "verifier": code_verifier,
-                "ttl": OAUTH_STATE_TTL_SECONDS,
-            },
-        )
+            )
+        else:
+            statement = (
+                "INSERT INTO atlas_auth_data.oauth_states "
+                "(state_hash, browser_hash, code_verifier, expires_at, purpose) "
+                "VALUES (:state, :browser, :verifier, clock_timestamp() + "
+                "(:ttl * interval '1 second'), :purpose)"
+            )
+            params["purpose"] = purpose
+        connection.execute(text(statement), params)
 
 
 def consume_oauth_state(state: str | None, browser_binding: str | None) -> str | None:
-    """Atomically consume a matched, unexpired state; replay returns nothing."""
+    """Legacy sign-in state only; request-purpose states use another digest."""
     if not _is_token(state) or not _is_token(browser_binding):
         return None
     with _transaction() as connection:
@@ -213,16 +261,68 @@ def consume_oauth_state(state: str | None, browser_binding: str | None) -> str |
         ).scalar_one_or_none()
 
 
-def create_session(account_id: int) -> str:
-    """Create an opaque session only for an already verified, allowed identity."""
+def consume_oauth_attempt(
+    state: str | None, browser_binding: str | None
+) -> tuple[str, str] | None:
+    """Consume either explicitly stored purpose; legacy NULL means sign-in."""
+    if not access_requests_enabled():
+        raise SessionStoreUnavailable("Authentication configuration unavailable.")
+    if not _is_token(state) or not _is_token(browser_binding):
+        return None
+    with _transaction() as connection:
+        row = connection.execute(
+            text(
+                "DELETE FROM atlas_auth_data.oauth_states "
+                "WHERE browser_hash = :browser AND expires_at > clock_timestamp() "
+                "AND ((state_hash = :signin "
+                "AND COALESCE(purpose, 'signin') = 'signin') "
+                "OR (state_hash = :request AND purpose = 'access_request')) "
+                "RETURNING code_verifier, COALESCE(purpose, 'signin')"
+            ),
+            {
+                "signin": _digest(state),
+                "request": _access_state_digest(state),
+                "browser": _digest(browser_binding),
+            },
+        ).one_or_none()
+        return None if row is None else (row[0], row[1])
+
+
+def create_session(account_id: int, *, dynamic_viewer: bool = False) -> str:
+    """Create a session for verified identity, rechecking dynamic viewer approval."""
     if type(account_id) is not int or not 0 < account_id <= 2**63 - 1:
         raise ValueError("Invalid account ID.")
+    if type(dynamic_viewer) is not bool:
+        raise ValueError("Invalid session type.")
+    if dynamic_viewer and not access_requests_enabled():
+        raise DynamicViewerDenied("Viewer approval unavailable.")
     token = _new_token()
-    token_hash, epoch_hash = _session_hashes(token)
+    token_hash, epoch_hash = _session_hashes(token, dynamic_viewer=dynamic_viewer)
     with _transaction() as connection:
         connection.execute(
             text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": _SESSION_LOCK}
         )
+        generation = None
+        if dynamic_viewer:
+            generation = connection.execute(
+                text(
+                    "SELECT generation FROM atlas_auth_data.viewer_access_requests "
+                    "WHERE account_id = :id AND status = 'approved'"
+                ),
+                {"id": account_id},
+            ).scalar_one_or_none()
+            if generation is None:
+                raise DynamicViewerDenied("Viewer approval unavailable.")
+            dynamic_count = connection.execute(
+                text(
+                    "SELECT count(*) FROM atlas_auth_data.sessions "
+                    "WHERE epoch_hash = :epoch AND viewer_generation IS NOT NULL "
+                    "AND expires_at > statement_timestamp()"
+                ),
+                {"epoch": epoch_hash},
+            ).scalar_one()
+            if dynamic_count >= MAX_DYNAMIC_VIEWER_SESSIONS:
+                raise SessionStoreCapacity("Dynamic viewer session capacity reached.")
         connection.execute(text(_CLEAN_SESSIONS), {"limit": _CLEANUP_LIMIT})
         counts = connection.execute(
             text(
@@ -234,33 +334,39 @@ def create_session(account_id: int) -> str:
             ),
             {"account_id": account_id, "epoch": epoch_hash},
         ).one()
-        # Old epochs do not consume active allowances; a separate physical
-        # storage ceiling bounds repeated operator rotations within one TTL.
         if (
             counts[0] >= MAX_SESSIONS
             or counts[1] >= MAX_SESSIONS_PER_ACCOUNT
             or counts[2] >= MAX_TOTAL_SESSION_ROWS
         ):
             raise SessionStoreCapacity("Authentication temporarily busy.")
-        connection.execute(
-            text(
+        params = {
+            "token": token_hash,
+            "epoch": epoch_hash,
+            "account_id": account_id,
+            "ttl": SESSION_TTL_SECONDS,
+        }
+        if dynamic_viewer:
+            statement = (
+                "INSERT INTO atlas_auth_data.sessions "
+                "(token_hash, account_id, expires_at, epoch_hash, viewer_generation) "
+                "VALUES (:token, :account_id, clock_timestamp() + "
+                "(:ttl * interval '1 second'), :epoch, :generation)"
+            )
+            params["generation"] = generation
+        else:
+            statement = (
                 "INSERT INTO atlas_auth_data.sessions "
                 "(token_hash, account_id, expires_at, epoch_hash) "
                 "VALUES (:token, :account_id, clock_timestamp() + "
                 "(:ttl * interval '1 second'), :epoch)"
-            ),
-            {
-                "token": token_hash,
-                "epoch": epoch_hash,
-                "account_id": account_id,
-                "ttl": SESSION_TTL_SECONDS,
-            },
-        )
+            )
+        connection.execute(text(statement), params)
     return token
 
 
 def get_session_account(token: str | None) -> int | None:
-    """Validate absolute expiry on every request; no refresh or sliding TTL."""
+    """Legacy static namespace only; still works before viewer access migration."""
     if not _is_token(token):
         return None
     token_hash, epoch_hash = _session_hashes(token)
@@ -275,19 +381,50 @@ def get_session_account(token: str | None) -> int | None:
         ).scalar_one_or_none()
 
 
+def get_session_identity(token: str | None) -> tuple[int, bool] | None:
+    """Read a session with its current generation in one database snapshot."""
+    if not access_requests_enabled():
+        raise SessionStoreUnavailable("Authentication configuration unavailable.")
+    if not _is_token(token):
+        return None
+    static_hash, epoch_hash = _session_hashes(token)
+    dynamic_hash, _ = _session_hashes(token, dynamic_viewer=True)
+    with _transaction() as connection:
+        row = connection.execute(
+            text(
+                "SELECT s.account_id, (s.viewer_generation IS NOT NULL) "
+                "FROM atlas_auth_data.sessions s "
+                "WHERE s.epoch_hash = :epoch AND s.expires_at > clock_timestamp() "
+                "AND ((s.token_hash = :static AND s.viewer_generation IS NULL) "
+                "OR (s.token_hash = :dynamic AND EXISTS ("
+                "SELECT 1 FROM atlas_auth_data.viewer_access_requests r "
+                "WHERE r.account_id = s.account_id AND r.status = 'approved' "
+                "AND r.generation = s.viewer_generation)))"
+            ),
+            {"static": static_hash, "dynamic": dynamic_hash, "epoch": epoch_hash},
+        ).one_or_none()
+        return None if row is None else (row[0], row[1])
+
+
 def revoke_session(token: str | None) -> None:
     """Invalidate the server-side session at logout (idempotent)."""
     if not _is_token(token):
         return
     token_hash, epoch_hash = _session_hashes(token)
-    with _transaction() as connection:
-        connection.execute(
-            text(
-                "DELETE FROM atlas_auth_data.sessions "
-                "WHERE token_hash = :token AND epoch_hash = :epoch"
-            ),
-            {"token": token_hash, "epoch": epoch_hash},
+    statement = (
+        "DELETE FROM atlas_auth_data.sessions "
+        "WHERE token_hash = :token AND epoch_hash = :epoch"
+    )
+    params = {"token": token_hash, "epoch": epoch_hash}
+    if access_requests_enabled():
+        dynamic_hash, _ = _session_hashes(token, dynamic_viewer=True)
+        statement = (
+            "DELETE FROM atlas_auth_data.sessions "
+            "WHERE token_hash IN (:token, :dynamic) AND epoch_hash = :epoch"
         )
+        params["dynamic"] = dynamic_hash
+    with _transaction() as connection:
+        connection.execute(text(statement), params)
 
 
 def cleanup_expired(limit: int = _CLEANUP_LIMIT) -> tuple[int, int]:

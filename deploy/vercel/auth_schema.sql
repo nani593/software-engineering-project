@@ -93,7 +93,7 @@ REVOKE ALL ON FUNCTION atlas_auth_data.reserve_login() FROM PUBLIC, atlas_previe
 GRANT EXECUTE ON FUNCTION atlas_auth_data.reserve_login() TO atlas_auth;
 
 
-REVOKE ALL ON ALL TABLES IN SCHEMA atlas_auth_data FROM PUBLIC, atlas_preview, atlas_indexer, atlas_auth;
+REVOKE ALL ON TABLE atlas_auth_data.oauth_states, atlas_auth_data.sessions, atlas_auth_data.login_quota FROM PUBLIC, atlas_preview, atlas_indexer, atlas_auth;
 GRANT USAGE ON SCHEMA atlas_auth_data TO atlas_auth;
 GRANT SELECT, INSERT, DELETE ON TABLE atlas_auth_data.oauth_states, atlas_auth_data.sessions TO atlas_auth;
 

@@ -39,7 +39,7 @@ _SHARED_READ = frozenset(
         "/ui/atlas.svg",
     }
 )
-_ADMIN_READ = frozenset({"/docs", "/openapi.json"})
+_ADMIN_READ = frozenset({"/docs", "/openapi.json", "/auth/access-requests"})
 
 
 def _valid_account_id(value: object) -> bool:
@@ -112,7 +112,8 @@ def is_authorized(role: Role | None, method: str, path: str) -> bool:
         if path == "/auth/logout" or _SEARCH.fullmatch(path):
             return True
         return role is Role.ADMIN and (
-            path == "/hosted-index/jobs" or _ASK.fullmatch(path) is not None
+            path in {"/hosted-index/jobs", "/auth/access-requests/decision"}
+            or _ASK.fullmatch(path) is not None
         )
     return False
 

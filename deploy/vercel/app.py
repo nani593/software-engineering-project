@@ -151,7 +151,12 @@ def _post_guard(request: Request, origin: str, session: bool):
     ):
         return _error("Invalid request origin.", 403)
     path = request.url.path
-    maximum = 2048 if path in {"/hosted-index/jobs", "/auth/logout"} else 20000
+    maximum = (
+        2048
+        if path
+        in {"/hosted-index/jobs", "/auth/logout", "/auth/access-requests/decision"}
+        else 20000
+    )
     length = request.headers.get("content-length", "")
     if (
         not length.isascii()

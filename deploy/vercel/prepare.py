@@ -47,6 +47,7 @@ def prepare(
     for name in (
         "app.py",
         "hosted_ask.py",
+        "hosted_access_requests.py",
         "hosted_auth.py",
         "hosted_github_oauth.py",
         "hosted_role_policy.py",

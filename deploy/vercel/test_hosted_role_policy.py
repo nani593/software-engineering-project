@@ -108,3 +108,17 @@ def test_per_role_capabilities_never_override_feature_flags():
             "ask_enabled": False,
             "indexing_enabled": False,
         }
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/auth/access-requests"),
+        ("POST", "/auth/access-requests/decision"),
+    ],
+)
+def test_access_administration_is_exact_and_admin_only(method, path):
+    assert is_authorized(Role.ADMIN, method, path)
+    assert not is_authorized(Role.VIEWER, method, path)
+    assert not is_authorized(None, method, path)
+    assert not is_authorized(Role.ADMIN, method, path + "/extra")
