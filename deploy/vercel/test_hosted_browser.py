@@ -69,7 +69,9 @@ def test_hosted_ask_default_and_conversation_boundaries(tmp_path):
             result = subprocess.run(
                 args,
                 capture_output=True,
-                timeout=60,
+                # Browser startup can be slow on shared runners. Keep a finite
+                # deadline without mistaking startup overhead for a UI failure.
+                timeout=120,
                 check=True,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )

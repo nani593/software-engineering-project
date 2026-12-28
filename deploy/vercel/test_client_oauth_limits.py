@@ -108,7 +108,9 @@ def test_concurrent_same_client_is_bounded(quota_db):
         with psycopg.connect(scoped) as conn:
             return reserve(conn, b"c" * 32)
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    # atlas_auth intentionally has CONNECTION LIMIT 5. Keep parallel admission
+    # below that ceiling so we test the quota, not connection rejection.
+    with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(attempt, range(12)))
     # Each transaction is serialized on the purpose singleton.
     assert sum(results) == 5
